@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiperNet</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0b110f; --surface: #121a17; --raised: #18231f; --border: #24332c;
+  --ink: #dfe9e3; --muted: #8a9a91; --accent: #3ddc84; --accent-ink: #06200f;
+  --lookup: #4da3ff; --msg: #ff6fae; --warn: #f0a93b; --bad: #ff5d5d;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f2f5f2; --surface: #ffffff; --raised: #f6f9f6; --border: #d5dfd8;
+    --ink: #13201a; --muted: #5d6d64; --accent: #128a4a; --accent-ink: #ffffff;
+    --lookup: #1f6fd6; --msg: #c72f79; --warn: #b8730a; --bad: #cf2f2f;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 20px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.brand { font: 700 17px/1 var(--mono); letter-spacing: -0.02em; }
+.brand b { color: var(--accent); }
+.stats { display: flex; gap: 18px; flex-wrap: wrap; margin-left: auto; }
+.stat { display: flex; flex-direction: column; }
+.stat span { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.stat strong { font: 600 15px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
+.stat strong.warn { color: var(--warn); } .stat strong.bad { color: var(--bad); }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 420px; }
+.stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ring { position: relative; flex: 1; min-height: 300px; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; }
+.legend { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); pointer-events: none; }
+.legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+.hint { position: absolute; left: 12px; top: 10px; font-size: 12px; color: var(--muted); max-width: 60%; }
+.hint b { color: var(--ink); font-weight: 600; }
+.hint button { margin-left: 8px; }
+#log { height: 150px; overflow-y: auto; border-top: 1px solid var(--border); padding: 8px 14px; font: 12px/1.6 var(--mono); color: var(--muted); }
+#log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#log time { opacity: 0.6; margin-right: 8px; }
+#log .k-node { color: var(--warn); } #log .k-repair { color: var(--accent); } #log .k-msg, #log .k-inbox { color: var(--msg); } #log .k-file, #log .k-site, #log .k-log { color: var(--ink); }
+aside { border-left: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+nav { display: flex; border-bottom: 1px solid var(--border); overflow-x: auto; }
+nav button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); padding: 11px 6px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.panel { flex: 1; overflow-y: auto; padding: 14px; display: none; }
+.panel.on { display: block; }
+h2 { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px; font-weight: 600; }
+h2:first-child { margin-top: 0; }
+p.note { color: var(--muted); font-size: 12.5px; margin: 6px 0 10px; }
+button, select, input[type=text] { font: inherit; color: var(--ink); background: var(--raised); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; }
+button { cursor: pointer; } button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button.danger { color: var(--bad); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.small { padding: 2px 8px; font-size: 12px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.row > input[type=text] { flex: 1; min-width: 0; }
+.row label { color: var(--muted); font-size: 12.5px; }
+.card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: var(--raised); }
+.card.sel { border-color: var(--accent); }
+.card .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.card .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.card .acts { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.strip { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 8px; }
+.strip i { width: 7px; height: 12px; border-radius: 2px; background: var(--accent); }
+.strip i.w { background: var(--warn); } .strip i.b { background: var(--bad); }
+.kv { display: grid; grid-template-columns: 90px 1fr; gap: 3px 10px; font-size: 13px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+.mono { font-family: var(--mono); font-size: 12px; }
+.chip { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid currentColor; }
+.chip.ok { color: var(--accent); } .chip.wait { color: var(--warn); } .chip.off { color: var(--bad); }
+.bubble { border-left: 2px solid var(--msg); padding: 4px 0 4px 10px; margin-bottom: 10px; }
+.bubble .who { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bubble .who b { color: var(--ink); }
+.drop { border: 1px dashed var(--border); border-radius: 8px; padding: 14px; text-align: center; color: var(--muted); margin-bottom: 8px; }
+.drop.over { border-color: var(--accent); color: var(--ink); }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+th { text-align: right; color: var(--muted); font-weight: 500; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--border); }
+th:first-child, td:first-child { text-align: left; }
+tr.me td { color: var(--accent); font-weight: 600; }
+.bar { height: 4px; background: var(--border); border-radius: 2px; margin-top: 3px; }
+.bar i { display: block; height: 100%; border-radius: 2px; background: currentColor; }
+.score { font: 700 34px/1 var(--mono); color: var(--accent); }
+input[type=range] { flex: 1; accent-color: var(--accent); }
+#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--bad); color: var(--ink); padding: 8px 14px; border-radius: 8px; display: none; max-width: 90vw; z-index: 5; }
+#toast.info { border-color: var(--accent); }
+@media (max-width: 900px) {
+  body { height: auto; }
+  main { grid-template-columns: 1fr; }
+  .ring { min-height: 0; height: 112vw; max-height: 560px; flex: none; }
+  aside { border-left: 0; border-top: 1px solid var(--border); }
+  .panel { overflow: visible; }
+  .stats { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Piper<b>Net</b></div>
+  <div class="stats">
+    <div class="stat"><span>Nodes online</span><strong id="s-nodes">-</strong></div>
+    <div class="stat"><span>Blocks</span><strong id="s-blocks">-</strong></div>
+    <div class="stat"><span>Stored</span><strong id="s-bytes">-</strong></div>
+    <div class="stat"><span>Fully replicated</span><strong id="s-health">-</strong></div>
+    <div class="stat"><span>RPCs / sec</span><strong id="s-rate">-</strong></div>
+  </div>
+</header>
+<main>
+  <section class="stage">
+    <div class="ring">
+      <canvas id="cv" aria-label="Network ring: nodes placed by id, with live traffic"></canvas>
+      <div class="hint" id="hint"></div>
+      <div class="legend">
+        <span><i style="background:var(--lookup)"></i>lookup</span>
+        <span><i style="background:var(--accent)"></i>store / repair</span>
+        <span><i style="background:var(--msg)"></i>message</span>
+        <span><i style="background:var(--muted)"></i>keep-alive</span>
+        <span><i style="background:var(--bad)"></i>timed out</span>
+      </div>
+    </div>
+    <div id="log" aria-live="off"></div>
+  </section>
+  <aside>
+    <nav role="tablist">
+      <button role="tab" data-tab="network">Network</button>
+      <button role="tab" data-tab="files">Files</button>
+      <button role="tab" data-tab="messages">Messages</button>
+      <button role="tab" data-tab="sites">Sites</button>
+      <button role="tab" data-tab="codec">Middle-out</button>
+    </nav>
+
+    <div class="panel" id="p-network">
+      <h2>Selected node</h2>
+      <div id="node-detail"><p class="note">Click a node on the ring to inspect it, take it offline, or bring it back.</p></div>
+      <h2>Grow the network</h2>
+      <div class="row" id="add-row"></div>
+      <h2>Network conditions</h2>
+      <div class="row"><label for="lat">Latency</label><input type="range" id="lat" min="0" max="400" step="10"><span class="mono" id="lat-v"></span></div>
+      <div class="row"><label for="loss">Packet loss</label><input type="range" id="loss" min="0" max="30" step="1"><span class="mono" id="loss-v"></span></div>
+      <div class="row"><label><input type="checkbox" id="bg" checked> Show keep-alive traffic</label></div>
+      <h2>Nodes</h2>
+      <div id="node-list"></div>
+    </div>
+
+    <div class="panel" id="p-files">
+      <h2>Store a file</h2>
+      <div class="drop" id="drop">Drop a file here, or <button id="pick">choose a file</button><input type="file" id="file" hidden></div>
+      <div class="row"><label for="f-via">Upload through</label><select id="f-via" class="via"></select></div>
+      <p class="note">Files are cut into 16 KB chunks, compressed middle-out, encrypted, and each chunk is placed on the 3 nodes closest to its hash. Up to 4 MB.</p>
+      <h2>On the network</h2>
+      <div id="file-list"></div>
+    </div>
+
+    <div class="panel" id="p-messages">
+      <h2>Send an encrypted message</h2>
+      <div class="row"><label for="m-from">From</label><select id="m-from" class="via"></select><label for="m-to">to</label><select id="m-to" class="any"></select></div>
+      <form class="row" id="m-form"><input type="text" id="m-text" placeholder="Message" maxlength="2000" autocomplete="off"><button class="primary">Send</button></form>
+      <p class="note">Sealed to the recipient's key. If the recipient is offline, the ciphertext waits in a mailbox on its nearest neighbours until it returns.</p>
+      <h2>Conversation</h2>
+      <div id="msg-list"></div>
+    </div>
+
+    <div class="panel" id="p-sites">
+      <h2>Publish a site</h2>
+      <div class="row"><input type="text" id="s-name" placeholder="site-name" maxlength="63" autocomplete="off"><select id="s-via" class="via"></select></div>
+      <div class="row"><button id="s-pick">Choose a folder to publish</button><input type="file" id="s-dir" webkitdirectory multiple hidden><span class="note" id="s-picked"></span></div>
+      <p class="note">A signed name record points the name at the site. Only the publishing node's key can update it later.</p>
+      <h2>Hosted sites</h2>
+      <div id="site-list"></div>
+    </div>
+
+    <div class="panel" id="p-codec">
+      <h2>Benchmark</h2>
+      <div class="row"><select id="b-sample"></select><button class="primary" id="b-run">Run</button><button id="b-pick">Test a file</button><input type="file" id="b-file" hidden></div>
+      <p class="note">Each block is split at its midpoint: the right half is coded forwards and the left half backwards, with LZ77 matches that may run in mirror image, then Huffman coded. The Weissman score compares ratio and speed against zlib (1.0 = on par).</p>
+      <div id="bench"></div>
+    </div>
+  </aside>
+</main>
+<div id="toast" role="status"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const human = n => { for (const u of ['B', 'KB', 'MB', 'GB']) { if (n < 1024 || u === 'GB') return (u === 'B' ? n.toFixed(0) : n.toFixed(1)) + ' ' + u; n /= 1024; } };
+const KIND = {phone: 'P', fridge: 'F', laptop: 'L', server: 'S'};
+const CAT = {find_node: 'lookup', find_value: 'lookup', store: 'store', store_record: 'store', deliver: 'msg', mailbox_put: 'msg', mailbox_get: 'msg', ping: 'bg', has: 'bg'};
+
+let S = null, sel = null, hl = null, msgs = [], detail = null, showBg = true;
+let pos = {}, packets = [], rpcSeen = 0, colors = {};
+
+function toast(text, info) {
+  const t = $('#toast'); t.textContent = text; t.className = info ? 'info' : ''; t.style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4500);
+}
+async function api(method, path, body, raw) {
+  const opt = {method};
+  if (body instanceof Blob || body instanceof ArrayBuffer) opt.body = body;
+  else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers = {'Content-Type': 'application/json'}; }
+  let r;
+  try { r = await fetch(path, opt); } catch (e) { toast('The simulation is not responding.'); throw e; }
+  if (!r.ok) { let m = 'Request failed (' + r.status + ')'; try { m = (await r.json()).error; } catch (e) {} toast(m); throw new Error(m); }
+  return raw ? r : r.json();
+}
+
+/* ---------------------------------------------------------------- tabs */
+function showTab(name) {
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('on', p.id === 'p-' + name));
+  try { localStorage.setItem('pipernet-tab', name); } catch (e) {}
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+let startTab = 'network';
+try { startTab = localStorage.getItem('pipernet-tab') || startTab; } catch (e) {}
+showTab(document.getElementById('p-' + startTab) ? startTab : 'network');
+
+/* --------------------------------------------------------------- state */
+let nodeSig = '';
+const htmlCache = {};
+// Lists refresh every second; only touch the DOM when something changed so clicks and focus survive.
+function setHTML(sel, html) { if (htmlCache[sel] !== html) { htmlCache[sel] = html; $(sel).innerHTML = html; } }
+function setState(s) {
+  S = s;
+  const online = s.nodes.filter(n => n.online).length, h = s.health;
+  $('#s-nodes').textContent = online + ' / ' + s.nodes.length;
+  $('#s-blocks').textContent = h.blocks;
+  $('#s-bytes').textContent = human(s.nodes.reduce((a, n) => a + n.bytes, 0));
+  const pct = h.blocks ? Math.floor(100 * h.healthy / h.blocks) : 100;
+  const el = $('#s-health');
+  el.textContent = pct + '%' + (h.lost ? ' (' + h.lost + ' lost)' : '');
+  el.className = h.lost ? 'bad' : pct < 100 ? 'warn' : '';
+  if (hl) { const src = (hl.type === 'file' ? s.files : s.sites).find(x => (hl.type === 'file' ? x.id : x.name) === hl.key); if (src) hl.holders = src.holders; else hl = null; }
+  const sig = s.nodes.map(n => n.name + (n.online ? 1 : 0)).join();
+  if (sig !== nodeSig) { nodeSig = sig; fillSelects(); layout(); }
+  if (document.activeElement !== $('#lat')) { $('#lat').value = s.net.latency_ms[1]; $('#lat-v').textContent = s.net.latency_ms.join('-') + ' ms'; }
+  if (document.activeElement !== $('#loss')) { $('#loss').value = Math.round(s.net.loss * 100); $('#loss-v').textContent = Math.round(s.net.loss * 100) + '%'; }
+  if (!$('#add-row').children.length) $('#add-row').innerHTML = s.config.kinds.map(k => `<button data-kind="${esc(k)}">+ ${esc(k)}</button>`).join('');
+  renderNodes(); renderFiles(); renderSites(); renderHint(); renderMessages();
+}
+function fillSelects() {
+  const opts = on => S.nodes.filter(n => on ? n.online : true).map(n => `<option value="${esc(n.name)}">${esc(n.name)}${n.online ? '' : ' (offline)'}</option>`).join('');
+  document.querySelectorAll('select.via, select.any').forEach((el, i) => {
+    const keep = el.value; el.innerHTML = opts(el.classList.contains('via'));
+    if ([...el.options].some(o => o.value === keep)) el.value = keep; else if (el.options.length > i) el.selectedIndex = Math.min(i, el.options.length - 1);
+  });
+}
+const repClass = (r, want) => r >= want ? '' : r > 0 ? 'w' : 'b';
+function strip(reps) { const want = Math.min(S.config.replicas, S.nodes.filter(n => n.online).length) || 1; return '<div class="strip" title="One cell per block; colour shows how many live copies exist">' + reps.map(r => `<i class="${repClass(r, want)}" title="${r} live copies"></i>`).join('') + '</div>'; }
+function repSummary(reps) { const m = Math.min(...reps); return m === 0 ? '<span class="chip off">data lost</span>' : m < S.config.replicas ? `<span class="chip wait">repairing: ${m} cop${m === 1 ? 'y' : 'ies'}</span>` : `<span class="chip ok">${m} copies</span>`; }
+
+function renderFiles() {
+  setHTML('#file-list', S.files.length ? S.files.slice().reverse().map(f => `
+    <div class="card ${hl && hl.type === 'file' && hl.key === f.id ? 'sel' : ''}">
+      <div class="top"><span class="name">${esc(f.name)}</span>${repSummary(f.replicas)}</div>
+      <div class="meta">${human(f.size)} &rarr; ${human(f.stored)} stored (${f.stored ? (f.size / f.stored).toFixed(2) : '0'}x) &middot; ${f.replicas.length - 1} chunk${f.replicas.length === 2 ? '' : 's'} &middot; via ${esc(f.via)}</div>
+      ${strip(f.replicas)}
+      <div class="acts"><button class="small" data-act="locate" data-type="file" data-key="${f.id}">${hl && hl.type === 'file' && hl.key === f.id ? 'Hide on ring' : 'Show on ring'}</button>
+      <button class="small" data-act="download" data-key="${f.id}">Download</button>
+      <button class="small" data-act="link" data-key="${f.id}">Copy link</button></div>
+    </div>`).join('') : '<p class="note">Nothing stored yet.</p>');
+}
+function renderSites() {
+  setHTML('#site-list', S.sites.length ? S.sites.map(s => `
+    <div class="card ${hl && hl.type === 'site' && hl.key === s.name ? 'sel' : ''}">
+      <div class="top"><span class="name">${esc(s.name)}</span>${repSummary(s.replicas)}</div>
+      <div class="meta">${s.files.length} file${s.files.length === 1 ? '' : 's'} &middot; ${human(s.size)} &rarr; ${human(s.stored)} stored &middot; published by ${esc(s.via)}</div>
+      ${strip(s.replicas)}
+      <div class="acts"><a href="${location.protocol}//${location.hostname}:${S.config.gateway_port}/site/${encodeURIComponent(s.name)}/" target="_blank" rel="noopener"><button class="small primary">Open site</button></a>
+      <button class="small" data-act="locate" data-type="site" data-key="${esc(s.name)}">${hl && hl.type === 'site' && hl.key === s.name ? 'Hide on ring' : 'Show on ring'}</button></div>
+    </div>`).join('') : '<p class="note">No sites yet.</p>');
+}
+function renderNodes() {
+  setHTML('#node-list', S.nodes.map(n => `
+    <div class="card ${sel === n.name ? 'sel' : ''}" data-node="${esc(n.name)}" style="cursor:pointer;padding:7px 12px">
+      <div class="top"><span class="name">${esc(n.name)}</span><span class="chip ${n.online ? 'ok' : 'off'}">${n.online ? 'online' : 'offline'}</span></div>
+      <div class="meta">${n.blocks} block${n.blocks === 1 ? '' : 's'} &middot; ${human(n.bytes)} &middot; ${n.peers.length} peers${n.mailbox ? ' &middot; holding ' + n.mailbox + ' mailbox item' + (n.mailbox === 1 ? '' : 's') : ''}</div>
+    </div>`).join(''));
+  const n = S.nodes.find(x => x.name === sel);
+  if (!n) { setHTML('#node-detail', '<p class="note">Click a node on the ring to inspect it, take it offline, or bring it back.</p>'); return; }
+  const d = detail && detail.name === sel ? detail : null;
+  setHTML('#node-detail', `
+    <div class="card sel">
+      <div class="top"><span class="name">${esc(n.name)}</span><span class="chip ${n.online ? 'ok' : 'off'}">${n.online ? 'online' : 'offline'}</span></div>
+      <dl class="kv" style="margin:8px 0 0">
+        <dt>Node id</dt><dd class="mono">${esc(n.id)}</dd>
+        <dt>Storing</dt><dd>${n.blocks} blocks, ${human(n.bytes)}, ${n.records} records</dd>
+        <dt>Routing</dt><dd>${n.peers.length} peers known (drawn on the ring)</dd>
+        <dt>Mailbox</dt><dd>${n.mailbox} sealed item${n.mailbox === 1 ? '' : 's'} held for others</dd>
+        <dt>Inbox</dt><dd>${n.inbox} message${n.inbox === 1 ? '' : 's'}</dd>
+      </dl>
+      ${d && d.inbox.length ? '<div style="margin-top:8px">' + d.inbox.slice(-4).map(m => `<div class="bubble"><div class="who"><b>${esc(m.from)}</b><span>${m.via === 'mailbox' ? 'via mailbox' : 'direct'}</span></div>${esc(m.text)}</div>`).join('') + '</div>' : ''}
+      <div class="acts"><button class="${n.online ? 'danger' : 'primary'}" data-act="power" data-key="${esc(n.name)}">${n.online ? 'Take offline' : 'Bring back online'}</button><button data-act="deselect">Deselect</button></div>
+    </div>`);
+}
+function renderMessages() {
+  const off = new Set(S ? S.nodes.filter(n => !n.online).map(n => n.name) : []);
+  setHTML('#msg-list', msgs.length ? msgs.slice().reverse().map(m => {
+    const chip = m.received === 'mailbox' ? '<span class="chip ok">collected from mailbox</span>' : m.status === 'delivered' ? '<span class="chip ok">delivered</span>' : `<span class="chip wait">waiting in mailbox${off.has(m.to) ? '' : ' (recipient is back; collecting)'}</span>`;
+    return `<div class="bubble"><div class="who"><b>${esc(m.from)}</b>&rarr;<b>${esc(m.to)}</b>${chip}</div>${esc(m.text)}</div>`;
+  }).join('') : '<p class="note">No messages yet.</p>');
+}
+function renderHint() {
+  const el = $('#hint');
+  if (hl) el.innerHTML = `Showing where <b>${esc(hl.label)}</b> lives. Numbers are blocks held. <button class="small" data-act="unlocate">Clear</button>`;
+  else if (sel) el.innerHTML = `<b>${esc(sel)}</b> and the peers in its routing table.`;
+  else el.textContent = 'Nodes sit on the ring by id. Dots are live RPCs.';
+}
+let msgTimer;
+function refreshMessages() { clearTimeout(msgTimer); msgTimer = setTimeout(async () => { msgs = await api('GET', '/api/messages'); renderMessages(); if (sel) loadDetail(); }, 150); }
+async function loadDetail() { if (!sel) return; const name = sel; const d = await api('GET', '/api/nodes/' + encodeURIComponent(name)); if (sel === name) { detail = d; if (S) renderNodes(); } }
+function select(name) { sel = name; detail = null; if (S) { renderNodes(); renderHint(); } if (name) loadDetail(); }
+
+/* -------------------------------------------------------------- actions */
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act],[data-node],[data-kind]');
+  if (!b) return;
+  if (b.dataset.kind) { const r = await api('POST', '/api/nodes', {kind: b.dataset.kind}); select(r.name); return; }
+  if (b.dataset.node && !b.dataset.act) { select(b.dataset.node); return; }
+  const {act, key, type} = b.dataset;
+  if (act === 'power') { const n = S.nodes.find(x => x.name === key); await api('POST', `/api/nodes/${encodeURIComponent(key)}/${n.online ? 'kill' : 'revive'}`); refreshMessages(); }
+  else if (act === 'deselect') select(null);
+  else if (act === 'unlocate') { hl = null; setState(S); }
+  else if (act === 'locate') {
+    const k = type === 'file' ? Number(key) : key;
+    if (hl && hl.type === type && hl.key === k) hl = null;
+    else { const src = (type === 'file' ? S.files : S.sites).find(x => (type === 'file' ? x.id : x.name) === k); hl = {type, key: k, label: src.name, holders: src.holders}; }
+    setState(S);
+  }
+  else if (act === 'download') { b.disabled = true; try { const r = await api('GET', `/api/files/${key}/download`, undefined, true); const blob = await r.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = S.files.find(f => f.id === Number(key)).name.split('/').pop(); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); } finally { b.disabled = false; } }
+  else if (act === 'link') { const r = await api('GET', `/api/files/${key}/link`); try { await navigator.clipboard.writeText(r.link); toast('Link copied. Anyone with it can fetch and decrypt the file.', true); } catch (err) { prompt('Copy this link:', r.link); } }
+});
+async function upload(file) {
+  if (!file) return;
+  if (file.size > 4 * 1024 * 1024) return toast('Files are limited to 4 MB in the simulation.');
+  $('#drop').firstChild.textContent = 'Storing ' + file.name + '... ';
+  try { const r = await api('POST', `/api/files?name=${encodeURIComponent(file.name)}&via=${encodeURIComponent($('#f-via').value)}`, file); hl = {type: 'file', key: r.id, label: r.name, holders: {}}; }
+  finally { $('#drop').firstChild.textContent = 'Drop a file here, or '; }
+}
+$('#pick').onclick = () => $('#file').click();
+$('#file').onchange = e => { upload(e.target.files[0]); e.target.value = ''; };
+const drop = $('#drop');
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files[0]); };
+
+$('#m-form').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('#m-text').value.trim(), from = $('#m-from').value, to = $('#m-to').value;
+  if (!text) return;
+  if (from === to) return toast('Pick two different nodes.');
+  $('#m-text').value = '';
+  await api('POST', '/api/messages', {from, to, text});
+  refreshMessages();
+};
+
+const b64 = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+$('#s-pick').onclick = () => { if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test($('#s-name').value.trim().toLowerCase())) return toast('Give the site a name first: a-z, 0-9 and dashes.'); $('#s-dir').click(); };
+$('#s-dir').onchange = async e => {
+  const list = [...e.target.files]; e.target.value = '';
+  if (!list.length) return;
+  if (list.reduce((a, f) => a + f.size, 0) > 4 * 1024 * 1024) return toast('Sites are limited to 4 MB in the simulation.');
+  const files = {};
+  for (const f of list) files[(f.webkitRelativePath || f.name).split('/').slice(1).join('/') || f.name] = b64(await f.arrayBuffer());
+  const name = $('#s-name').value.trim().toLowerCase();
+  $('#s-picked').textContent = 'Publishing ' + list.length + ' files...';
+  try { await api('POST', `/api/sites?name=${encodeURIComponent(name)}&via=${encodeURIComponent($('#s-via').value)}`, {files}); $('#s-name').value = ''; toast('Published ' + name, true); }
+  finally { $('#s-picked').textContent = ''; }
+};
+
+$('#lat').oninput = e => $('#lat-v').textContent = Math.round(e.target.value * 0.3) + '-' + e.target.value + ' ms';
+$('#lat').onchange = e => api('POST', '/api/config', {latency_ms: [Math.round(e.target.value * 0.3), Number(e.target.value)]});
+$('#loss').oninput = e => $('#loss-v').textContent = e.target.value + '%';
+$('#loss').onchange = e => api('POST', '/api/config', {loss: e.target.value / 100});
+$('#bg').onchange = e => showBg = e.target.checked;
+
+/* ------------------------------------------------------------ benchmark */
+function showBench(r) {
+  const me = r.rows.find(x => x.codec === 'middle-out'), best = Math.max(...r.rows.map(x => x.ratio));
+  $('#bench').innerHTML = `
+    <div class="card"><div class="meta">Weissman score, middle-out on ${esc(r.label)}</div><div class="score">${me.weissman.toFixed(3)}</div>
+    <div class="meta">${me.weissman >= 1 ? 'Beats zlib on this input.' : 'zlib wins on this input.'} ${human(r.size)} tested${r.truncated ? ' (first 256 KB of the file)' : ''}.</div></div>
+    <table><thead><tr><th>Codec</th><th>Size</th><th>Ratio</th><th>Pack</th><th>Unpack</th><th>Weissman</th></tr></thead><tbody>
+    ${r.rows.map(x => `<tr class="${x.codec === 'middle-out' ? 'me' : ''}"><td>${esc(x.codec)}<div class="bar"><i style="width:${(100 * x.ratio / best).toFixed(1)}%"></i></div></td><td>${human(x.size)}</td><td>${x.ratio.toFixed(2)}x</td><td>${(x.compress_s * 1000).toFixed(1)} ms</td><td>${(x.decompress_s * 1000).toFixed(1)} ms</td><td>${x.weissman.toFixed(3)}</td></tr>`).join('')}
+    </tbody></table>`;
+}
+async function runBench(path, body) { $('#b-run').disabled = true; $('#bench').innerHTML = '<p class="note">Compressing...</p>'; try { showBench(await api('POST', path, body)); } catch (e) { $('#bench').innerHTML = ''; } finally { $('#b-run').disabled = false; } }
+$('#b-run').onclick = () => runBench('/api/bench?sample=' + encodeURIComponent($('#b-sample').value));
+$('#b-pick').onclick = () => $('#b-file').click();
+$('#b-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) runBench('/api/bench?name=' + encodeURIComponent(f.name), f.slice(0, 256 * 1024 + 1)); };
+api('GET', '/api/samples').then(s => $('#b-sample').innerHTML = s.map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join(''));
+
+/* ------------------------------------------------------------------ log */
+function describe(ev) {
+  switch (ev.t) {
+    case 'log': return ev.text;
+    case 'node': return `${ev.node} ${ev.state === 'joined' ? 'joined the network' : 'went ' + ev.state}`;
+    case 'file': return `Stored ${ev.name} via ${ev.via}: ${human(ev.size)} -> ${human(ev.stored)}`;
+    case 'site': return `Published site "${ev.name}" (${ev.files} files) via ${ev.via}`;
+    case 'msg': return `${ev.src} -> ${ev.dst}: ${ev.status === 'delivered' ? 'delivered directly' : 'recipient offline, left in mailbox'}`;
+    case 'inbox': return `${ev.node} received a message from ${ev.src} (${ev.via})`;
+    case 'repair': return `${ev.src} re-replicated block ${ev.key} to ${ev.dst}`;
+  }
+  return null;
+}
+function addLog(ev) {
+  const text = describe(ev); if (!text) return;
+  const log = $('#log'), stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+  const d = document.createElement('div'); d.className = 'k-' + ev.t;
+  d.innerHTML = `<time>${new Date(ev.ts * 1000).toLocaleTimeString([], {hour12: false})}</time>${esc(text)}`;
+  log.appendChild(d);
+  while (log.children.length > 200) log.firstChild.remove();
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+
+/* --------------------------------------------------------------- canvas */
+const cv = $('#cv'), ctx = cv.getContext('2d');
+let W = 0, H = 0, R = 0;
+function readColors() { const cs = getComputedStyle(document.documentElement); for (const k of ['bg', 'surface', 'raised', 'border', 'ink', 'muted', 'accent', 'accent-ink', 'lookup', 'msg', 'warn', 'bad']) colors[k] = cs.getPropertyValue('--' + k).trim(); colors.store = colors.accent; }
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', readColors); readColors();
+function resize() { const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1; W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0); layout(); }
+new ResizeObserver(resize).observe(cv);
+function layout() {
+  if (!S || !W) return;
+  R = Math.max(60, Math.min(W / 2 - (W < 500 ? 76 : 92), H / 2 - 44));
+  const arr = S.nodes.map(n => ({n, a: parseInt(n.id.slice(0, 8), 16) / 2 ** 32 * 2 * Math.PI})).sort((x, y) => x.a - y.a);
+  const gap = Math.min(0.2, 2 * Math.PI / arr.length * 0.7);
+  for (let pass = 0; pass < 3; pass++) for (let i = 0; i < arr.length; i++) { const p = arr[(i + arr.length - 1) % arr.length]; let d = arr[i].a - p.a; if (i === 0) d += 2 * Math.PI; if (d < gap) arr[i].a = p.a + gap - (i === 0 ? 2 * Math.PI : 0); }
+  pos = {};
+  arr.forEach(({n, a}, i) => { const t = a - Math.PI / 2; pos[n.name] = {x: W / 2 + R * Math.cos(t), y: H / 2 + R * Math.sin(t), c: Math.cos(t), s: Math.sin(t), far: Math.abs(Math.sin(t)) > 0.75 && i % 2 ? 13 : 0}; });
+}
+function curve(a, b, t) { const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, cx = mx + (W / 2 - mx) * 0.45, cy = my + (H / 2 - my) * 0.45, u = 1 - t; return [u * u * a.x + 2 * u * t * cx + t * t * b.x, u * u * a.y + 2 * u * t * cy + t * t * b.y, cx, cy]; }
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!S || !W) return;
+  ctx.clearRect(0, 0, W, H);
+  ctx.lineWidth = 1; ctx.strokeStyle = colors.border; ctx.beginPath(); ctx.arc(W / 2, H / 2, R, 0, 7); ctx.stroke();
+  const byName = Object.fromEntries(S.nodes.map(n => [n.name, n]));
+  if (sel && pos[sel] && !hl) { ctx.strokeStyle = colors.accent; ctx.globalAlpha = 0.28; for (const p of byName[sel].peers) if (pos[p]) { const [, , cx, cy] = curve(pos[sel], pos[p], 0); ctx.beginPath(); ctx.moveTo(pos[sel].x, pos[sel].y); ctx.quadraticCurveTo(cx, cy, pos[p].x, pos[p].y); ctx.stroke(); } ctx.globalAlpha = 1; }
+  packets = packets.filter(p => now - p.t0 < p.dur + 350);
+  for (const p of packets) {
+    const a = pos[p.src], b = pos[p.dst]; if (!a || !b) continue;
+    const t = Math.min(1, (now - p.t0) / p.dur), fade = t < 1 ? 1 : Math.max(0, 1 - (now - p.t0 - p.dur) / 350);
+    const col = colors[p.cat] || colors.muted, [x, y, cx, cy] = curve(a, b, t);
+    ctx.globalAlpha = (p.cat === 'bg' ? 0.12 : 0.3) * fade; ctx.strokeStyle = p.ok ? col : colors.bad; ctx.lineWidth = p.cat === 'bg' ? 1 : 1.5;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.quadraticCurveTo(cx, cy, b.x, b.y); ctx.stroke();
+    ctx.globalAlpha = (p.cat === 'bg' ? 0.55 : 1) * fade; ctx.fillStyle = p.ok || t < 1 ? col : colors.bad;
+    ctx.beginPath(); ctx.arc(x, y, p.cat === 'bg' ? 2 : 3.2, 0, 7); ctx.fill();
+    if (!p.ok && t >= 1) { ctx.strokeStyle = colors.bad; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); ctx.stroke(); }
+  }
+  ctx.globalAlpha = 1;
+  ctx.textBaseline = 'middle';
+  for (const n of S.nodes) {
+    const p = pos[n.name]; if (!p) continue;
+    const held = hl ? (hl.holders[n.name] || 0) : 0, dim = hl && !held;
+    const r = 11;
+    ctx.globalAlpha = n.online ? (dim ? 0.4 : 1) : 0.45;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7);
+    ctx.fillStyle = held ? colors.accent : colors.raised; ctx.fill();
+    ctx.setLineDash(n.online ? [] : [3, 3]);
+    ctx.lineWidth = sel === n.name ? 3 : 1.5; ctx.strokeStyle = !n.online ? colors.bad : sel === n.name || held ? colors.accent : colors.muted; ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = held ? colors['accent-ink'] : colors.ink; ctx.font = '600 10px ui-monospace, Consolas, monospace'; ctx.textAlign = 'center';
+    ctx.fillText(held ? String(held) : KIND[n.kind] || '?', p.x, p.y + 0.5);
+    ctx.font = '11.5px "Segoe UI", system-ui, sans-serif'; ctx.fillStyle = sel === n.name || held ? colors.ink : colors.muted;
+    ctx.textAlign = Math.abs(p.c) < 0.25 ? 'center' : p.c > 0 ? 'left' : 'right';
+    ctx.fillText(n.name, p.x + p.c * (r + 8), p.y + p.s * (r + 10 + p.far));
+  }
+  ctx.globalAlpha = 1;
+}
+requestAnimationFrame(frame);
+cv.onclick = e => {
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let best = null, bd = 22 * 22;
+  for (const [name, p] of Object.entries(pos)) { const d = (p.x - x) ** 2 + (p.y - y) ** 2; if (d < bd) { bd = d; best = name; } }
+  select(best);
+  if (best) showTab('network');
+};
+
+/* ----------------------------------------------------------------- live */
+function onEvent(ev) {
+  if (ev.t === 'rpc') {
+    const cat = CAT[ev.m] || 'bg';
+    if (cat === 'bg' && !showBg) return;
+    if (ev.dst && packets.length < 600 && !document.hidden) packets.push({src: ev.src, dst: ev.dst, cat, ok: ev.ok, t0: performance.now(), dur: Math.max(380, Math.min(1400, ev.ms * 2.2))});
+    return;
+  }
+  addLog(ev);
+  if (ev.t === 'msg' || ev.t === 'inbox') refreshMessages();
+}
+let rateWindow = [];
+function connect() {
+  const es = new EventSource('/api/events');
+  es.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.state) setState(m.state);
+    m.events.forEach(onEvent);
+    const now = performance.now(); rateWindow.push([now, m.rpcs]); rateWindow = rateWindow.filter(x => now - x[0] < 2000);
+    $('#s-rate').textContent = Math.round(rateWindow.reduce((a, x) => a + x[1], 0) / 2);
+  };
+  es.onerror = () => { $('#s-rate').textContent = 'offline'; };
+}
+(async () => {
+  setState(await api('GET', '/api/state'));
+  (await api('GET', '/api/log')).forEach(addLog);
+  msgs = await api('GET', '/api/messages'); renderMessages();
+  connect();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storage · Study notes</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  .nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+  .nd { border: 2px solid var(--muted); border-radius: 10px; padding: 8px 6px; text-align: center; cursor: pointer; background: var(--raised); font: 13px var(--mono); color: var(--ink); min-height: 74px; }
+  .nd.off { border-style: dashed; border-color: var(--red); opacity: 0.55; }
+  .nd .held { display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; margin-top: 6px; min-height: 16px; }
+  .sq { width: 14px; height: 14px; border-radius: 3px; display: inline-block; font: 700 9px/14px var(--mono); color: #fff; text-align: center; }
+  .blocks { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+  .bk { border-radius: 8px; padding: 6px 10px; font: 13px var(--mono); border: 2px solid; }
+  .bk.ok { border-color: var(--accent); } .bk.warn { border-color: var(--amber); } .bk.bad { border-color: var(--red); background: color-mix(in srgb, var(--red) 15%, transparent); }
+  .pipe { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; }
+  .pipe div { flex: 1; min-width: 120px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--raised); font-size: 13.5px; }
+  .pipe div b { display: block; font: 600 12px var(--mono); color: var(--accent); }
+</style>
+</head>
+<body data-page="storage">
+<main>
+  <p class="kicker">Project 2 · PiperNet · storage</p>
+  <h1>Storage that survives its own hardware</h1>
+  <p class="lede">You drop a file on the dashboard. A moment later it lives on a dozen phones and fridges, none of which can read it, and it will survive several of them being switched off. This page follows the file through that journey.</p>
+
+  <h2>What happens to a file</h2>
+  <div class="pipe">
+    <div><b>1 · split</b>Cut into 16 KB chunks, so no node has to hold a whole file.</div>
+    <div><b>2 · compress</b>Each chunk goes through the middle-out codec.</div>
+    <div><b>3 · encrypt</b>With a random key made for this one file.</div>
+    <div><b>4 · hash</b>The hash of the ciphertext becomes the block's address.</div>
+    <div><b>5 · place</b>Stored on the 3 nodes whose ids are closest to that address.</div>
+  </div>
+  <p>Last, a small <b>manifest</b> listing the chunk addresses is stored the same way. What you get back is a link:</p>
+  <script type="text/plain" class="code" data-file="a piper:// link">
+    piper://fea0d9f57629b91978c590129caa13fcab173984#WiqZAfG6nh0UzGb8LqTFJ5Zz6r16m4OZ0M9R0uyuvYo
+            └──────── where the manifest is ────────┘ └───────────── the file's key ─────────────┘
+  </script>
+  <p>The first half says where to look. The second half is the decryption key, and <b>it is never sent to any storage node.</b> The nodes hold ciphertext they cannot read. Whoever has the link has the file; nobody else does.</p>
+
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/files.py" data-why="The whole pipeline for one chunk. <code>asyncio.to_thread</code> moves the slow compression off the main thread so the dashboard stays responsive. The semaphore limits uploads to four chunks at a time.">
+      async def _put(node, secret, raw, sem):
+          async with sem:                                   # at most 4 at once
+              packed = await asyncio.to_thread(middleout.compress, raw)
+              blob = crypto.encrypt_block(secret, packed)
+              return await node.put_block(blob), len(blob)
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/files.go" data-why="Go has no semaphore keyword. The idiom is a channel with room for 4 items: sending into it blocks when it is full, which is exactly 'wait until one of the 4 slots frees up'.">
+      func forEach(count int, fn func(i int) error) error {
+          sem := make(chan struct{}, parallel)   // room for 4
+          var wg sync.WaitGroup
+          for i := 0; i < count; i++ {
+              wg.Add(1)
+              sem <- struct{}{}                  // blocks while 4 workers are busy
+              go func() {
+                  defer wg.Done()
+                  defer func() { <-sem }()       // free the slot when done
+                  fn(i)
+              }()
+          }
+          wg.Wait()
+          return first
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/files.rs" data-why="One future per chunk; futures do nothing until driven. <code>buffered(4)</code> runs four at a time and keeps the results in order. <code>try_collect</code> stops at the first error. Three ideas in one line, once you can read it.">
+      let jobs: Vec<_> = data.chunks(CHUNK)
+          .map(|raw| put_piece(node, &secret, raw))
+          .collect();
+      let parts: Vec<(Id, usize)> =
+          stream::iter(jobs).buffered(PARALLEL).try_collect().await?;
+    </script>
+  </div>
+
+  <h2>Nodes refuse blocks that lie about their name</h2>
+  <p>A block's address is the hash of its contents. So a storing node can check, with no trust at all, that it was handed the right data. One line guards the whole system against corrupted or malicious blocks:</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/node.py">
+      def rpc_store(self, sender, key, value):
+          if hkey(value) != key:
+              return {"ok": False}
+          self.blocks[key] = value
+          return {"ok": True}
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/node.go">
+      case "store":
+          if hkey(req.Value) != req.Key {
+              return Response{} // refuse data that does not match its address
+          }
+          n.blocks[req.Key] = req.Value
+          return Response{OK: true}
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/node.rs">
+      Request::Store { key, value } => {
+          let ok = hkey(&value) == key; // refuse data that does not match its address
+          if ok {
+              st.blocks.insert(key, value);
+          }
+          Reply { ok, ..Default::default() }
+      }
+    </script>
+  </div>
+  <p>The reader does the same check when the block comes back. Content addressing means you never have to trust the node you fetched from.</p>
+
+  <h2>Replicas, failure and repair</h2>
+  <p>Each block lives on its 3 closest nodes. Click nodes below to take them offline and see which blocks get into trouble. Then press Repair and watch the survivors copy blocks to the next-closest live nodes.</p>
+  <div class="lab">
+    <div class="labtitle">Break it, then heal it</div>
+    <div class="row">
+      <label for="rep">Copies per block</label><input type="range" id="rep" min="1" max="4" value="3" style="max-width:150px"><span class="chip blue" id="rep-v"></span>
+      <button class="btn primary" id="heal">Repair</button>
+      <button class="btn" id="chaos">Kill 2 at random</button>
+      <button class="btn" id="again">Reset</button>
+    </div>
+    <div class="blocks" id="blocks"></div>
+    <div class="nodes" id="nodes"></div>
+    <div class="out" id="story" style="margin-top:12px;white-space:normal;font-family:inherit;font-size:14.5px"></div>
+  </div>
+  <p>Set copies to 1 and kill a node: data is gone for good. Set it to 3 and you have to be unlucky three times before anyone repairs. That is the entire argument for replication, and now you have felt it.</p>
+
+  <h3>How a real node notices and repairs</h3>
+  <p>There is no supervisor watching the network. Each node looks after its own blocks, using three small habits:</p>
+  <ol>
+    <li><b>Probe.</b> Every two seconds, ping the two peers it has not heard from for longest.</li>
+    <li><b>Notice.</b> If a peer fails to answer twice, forget it, and ask: "which of my blocks was that peer one of the 3 closest to?" Queue those for repair.</li>
+    <li><b>Repair.</b> For each queued block, look up the current 3 closest nodes and copy the block to any that lack it.</li>
+  </ol>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/node.py" data-why="'Notice' and 'queue'. No copying happens here; that keeps this function fast, because it runs in the middle of a failed network call.">
+      def _peer_dead(self, cid):
+          """A peer stopped answering: queue repair of what it was holding."""
+          if self.table.get(cid) is None:
+              return
+          for key in list(self.blocks) + list(self.records):
+              near = sorted(self.table.closest(key, REPLICAS) + [self.contact],
+                            key=lambda c: c.id ^ key)[:REPLICAS]
+              if any(c.id == cid for c in near):
+                  self._repair.add(key)
+          self.table.remove(cid)
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/node.go" data-why="Same logic. Note the first two lines: take the node's lock, and <code>defer</code> the unlock so it is released however the function exits. Go has real threads, so shared data needs a lock; Python's version did not.">
+      func (n *Node) peerDead(id ID) {
+          n.mu.Lock()
+          defer n.mu.Unlock()
+          if _, known := n.table.get(id); !known {
+              return
+          }
+          check := func(key ID) {
+              for _, c := range n.targetsLocked(key, n.table.closest(key, Replicas)) {
+                  if c.ID == id {
+                      n.repair[key] = true
+                  }
+              }
+          }
+          for key := range n.blocks {
+              check(key)
+          }
+          n.table.remove(id)
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/node.rs" data-why="<code>self.state.lock()</code> returns a guard, and the node's data can only be reached through that guard. Forgetting to lock is not a bug you can write: without the guard there is no way to touch the data. The lock releases when <code>st</code> goes out of scope.">
+      fn peer_dead(&self, id: &Id) {
+          let mut st = self.state.lock().unwrap();
+          if st.table.get(id).is_none() {
+              return;
+          }
+          let held: Vec<Id> = st.blocks.keys().chain(st.records.keys()).copied().collect();
+          for key in held {
+              let near = self.targets(&key, st.table.closest(&key, REPLICAS));
+              if near.iter().any(|c| c.id == *id) {
+                  st.repair.insert(key);
+              }
+          }
+          st.table.remove(id);
+      }
+    </script>
+  </div>
+  <div class="note ops">
+    <span class="tag">You have seen this loop before</span>
+    <p>Desired state: 3 copies. Actual state: 2. Action: make one more. That is a Kubernetes controller. A ReplicaSet does exactly this for pods. The difference here is that there is no control plane: every node runs its own tiny reconcile loop over the data it holds, and the sum of those loops keeps the whole network healthy.</p>
+    <p>When I took a block-holding node offline in the real dashboard, the log showed the first re-replication four seconds later.</p>
+  </div>
+
+  <h2>What this design does not do</h2>
+  <ul>
+    <li><b>Nothing is saved to disk.</b> Stop the program and the network is gone. A real system needs each node to persist its blocks.</li>
+    <li><b>Old copies are never cleaned up.</b> After a repair, a node that comes back still holds its copy, so some blocks end up with 4. Harmless here; a storage bill in real life.</li>
+    <li><b>Lose all 3 holders at once and the block is gone.</b> Repair needs at least one survivor. Real systems add erasure coding so that any 10 of 14 pieces can rebuild a file.</li>
+  </ul>
+
+  <h2>Check yourself</h2>
+  <details class="q"><summary>Why encrypt <i>before</i> hashing, and not hash the plain chunk?</summary><div><p>If the address were the hash of the plaintext, anyone could check whether a node holds a specific known file by computing that hash. Hashing the ciphertext means the address reveals nothing about the content.</p></div></details>
+  <details class="q"><summary>Why compress before encrypting, never after?</summary><div><p>Good encryption output looks like random noise, and random noise cannot be compressed. Compress first, while the patterns are still visible. (Try the "random" sample on the Middle-out page: it does not shrink at all.)</p></div></details>
+  <details class="q"><summary>The link contains the key. What does that mean for sharing and for revoking access?</summary><div><p>Sharing is easy: send the link. Revoking is impossible: you cannot un-send a key. This is the same trade-off as a pre-signed S3 URL with no expiry. Real systems add key rotation or access lists on top.</p></div></details>
+</main>
+<script src="site.js"></script>
+<script>
+// Ten nodes and six blocks on a tiny 0-99 keyspace; "closest" is plain distance here to keep it readable.
+const NODES = [4, 13, 22, 31, 42, 50, 61, 72, 83, 94], BLOCKS = [{ k: 9, c: '#2f8fdd' }, { k: 27, c: '#c0508c' }, { k: 45, c: '#c98a12' }, { k: 58, c: '#2aa66a' }, { k: 77, c: '#8a63d2' }, { k: 90, c: '#d05a3c' }];
+let off, held, R, log;
+const near = (key, pool) => [...pool].sort((a, b) => Math.abs(a - key) - Math.abs(b - key));
+function reset() {
+  R = +document.getElementById('rep').value; off = new Set(); held = {};
+  BLOCKS.forEach((b, i) => near(b.k, NODES).slice(0, R).forEach(n => (held[n] = held[n] || new Set()).add(i)));
+  log = `Each block is on the ${R} node${R === 1 ? '' : 's'} closest to its key. Click a node to switch it off.`;
+  draw();
+}
+const live = i => NODES.filter(n => !off.has(n) && held[n] && held[n].has(i)).length;
+function draw() {
+  document.getElementById('rep-v').textContent = R;
+  document.getElementById('blocks').innerHTML = BLOCKS.map((b, i) => {
+    const l = live(i), cls = l === 0 ? 'bad' : l < R ? 'warn' : 'ok';
+    return `<span class="bk ${cls}"><span class="sq" style="background:${b.c}">${i + 1}</span> key ${b.k}: ${l === 0 ? 'LOST' : l + ' live cop' + (l === 1 ? 'y' : 'ies')}</span>`;
+  }).join('');
+  document.getElementById('nodes').innerHTML = NODES.map(n => `<button class="nd ${off.has(n) ? 'off' : ''}" data-n="${n}" aria-pressed="${off.has(n)}">node ${n}<br><span style="font-size:11px;color:var(--muted)">${off.has(n) ? 'offline' : 'online'}</span><div class="held">${[...(held[n] || [])].sort().map(i => `<span class="sq" style="background:${BLOCKS[i].c}">${i + 1}</span>`).join('')}</div></button>`).join('');
+  document.getElementById('story').innerHTML = log;
+}
+function repair() {
+  const up = NODES.filter(n => !off.has(n)), done = [];
+  BLOCKS.forEach((b, i) => {
+    const sources = up.filter(n => held[n] && held[n].has(i));
+    if (!sources.length) return done.push(`block ${i + 1} has no surviving copy, so nothing can repair it`);
+    near(b.k, up).slice(0, R).forEach(n => { if (!(held[n] && held[n].has(i))) { (held[n] = held[n] || new Set()).add(i); done.push(`node ${sources[0]} copied block ${i + 1} to node ${n}`); } });
+  });
+  log = done.length ? done.join('<br>') : 'Nothing to repair: every block already has its full set of live copies.';
+  draw();
+}
+document.getElementById('nodes').onclick = e => {
+  const b = e.target.closest('.nd'); if (!b) return;
+  const n = +b.dataset.n; off.has(n) ? off.delete(n) : off.add(n);
+  const lost = BLOCKS.filter((_, i) => live(i) === 0).length, weak = BLOCKS.filter((_, i) => live(i) > 0 && live(i) < R).length;
+  log = `Node ${n} is now ${off.has(n) ? 'offline' : 'back online (and still has its old copies)'}. ${lost ? lost + ' block(s) are lost. ' : ''}${weak ? weak + ' block(s) are short of copies: press Repair.' : lost ? '' : 'All blocks have full copies.'}`;
+  draw();
+};
+document.getElementById('heal').onclick = repair;
+document.getElementById('again').onclick = reset;
+document.getElementById('rep').oninput = reset;
+document.getElementById('chaos').onclick = () => {
+  const up = NODES.filter(n => !off.has(n)).sort(() => Math.random() - 0.5).slice(0, 2);
+  up.forEach(n => off.add(n)); log = `Chaos: nodes ${up.join(' and ')} went offline together.`; draw();
+};
+reset();
+</script>
+</body>
+</html>

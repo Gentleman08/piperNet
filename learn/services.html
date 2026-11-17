@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Messages & sites · Study notes</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  .env { display: grid; grid-template-columns: 1fr; gap: 6px; font: 13.5px var(--mono); }
+  .env div { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--raised); word-break: break-all; }
+  .env .lbl { color: var(--muted); font-size: 12px; display: block; }
+  .yes { color: var(--red); font-weight: 600; } .no { color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body data-page="services">
+<main>
+  <p class="kicker">Project 2 · PiperNet · two services and a security lesson</p>
+  <h1>Messages and web sites</h1>
+  <p class="lede">With "find the nodes closest to a key" and "store a block" in hand, two more services cost very little code. Both rest on one extra ingredient: <b>keys</b>.</p>
+
+  <h2>Two kinds of key, two jobs</h2>
+  <p>Each node makes two key pairs when it is created. Each pair has a private half that never leaves the node and a public half anyone may see.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Key pair</th><th>Job</th><th>Plain words</th></tr></thead>
+    <tbody>
+      <tr><td><b>Signing</b> (Ed25519)</td><td>Prove who wrote something</td><td>Only I can make this signature; anyone can check it. Like a wax seal.</td></tr>
+      <tr><td><b>Box</b> (X25519)</td><td>Receive secrets</td><td>Anyone can lock a message to my public key; only my private key opens it. Like a letterbox.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note ops">
+    <span class="tag">You use both already</span>
+    <p>An SSH key pair is a signing key: the server checks your signature against <code>authorized_keys</code>. TLS uses the box idea during its handshake to agree a secret, then signatures (certificates) to prove the server is who it claims. Same two tools, same two jobs.</p>
+  </div>
+  <p>I did not write any of the cryptography. All three versions call well-tested libraries, and that is the first rule of the subject: <b>use the library.</b> What I wrote is the plumbing that decides what gets signed and what gets sealed.</p>
+
+  <h2>Sending a message</h2>
+  <div class="lab">
+    <div class="labtitle">Seal a message yourself</div>
+    <p class="hint">Type a message from laptop-01 to phone-05 and step through what each party can see. The "ciphertext" here is scrambled for illustration; the real code uses ChaCha20-Poly1305.</p>
+    <div class="row"><input type="text" id="msg" value="See you when you are back" style="flex:1;min-width:200px" aria-label="Message text"></div>
+    <ol class="stepper" id="msgsteps">
+      <li><b>Write the envelope.</b> The sender adds its id, the recipient's id, a time and a random message id.<div class="env"><div><span class="lbl">envelope (plain)</span><span id="e1"></span></div></div></li>
+      <li><b>Sign it.</b> The sender signs the envelope with its private signing key. The recipient will be able to prove who wrote it, and that nothing was altered.<div class="env"><div><span class="lbl">+ signature</span><span id="e2"></span></div></div></li>
+      <li><b>Seal it.</b> The sender makes a brand-new, throw-away key pair, combines it with the recipient's public box key to get a shared secret, and encrypts with that. Only the recipient's private key can redo the calculation.<div class="env"><div><span class="lbl">what travels and what storage nodes see</span><span id="e3"></span></div></div></li>
+      <li><b>Try to deliver.</b> If the recipient answers, done. If it is offline, the sealed blob is left with the 3 nodes closest to the recipient's id: its <b>mailbox</b>. Those nodes hold it but cannot read it.</li>
+      <li><b>Collect.</b> When the recipient comes back online, the first thing it does is look up its own id, which leads it straight to those same neighbours. It asks each for its mail.</li>
+      <li><b>Open and verify.</b> The recipient decrypts, checks the signature, checks the sender id really is the hash of the signing key, and checks the message is addressed to it. Fail any check and the message is silently dropped.<div class="env"><div><span class="lbl">recipient's inbox</span><span id="e4"></span></div></div></li>
+    </ol>
+  </div>
+  <p>Step 5 is my favourite detail in the project. The mailbox is stored near the recipient's id, and rejoining the network <i>already requires</i> contacting the nodes near your own id. So the recipient finds its mail without any extra mechanism.</p>
+
+  <p>Here are the four checks from the last step. Every one of them is a way an attacker could otherwise fool you.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/node.py" data-why="Any failure returns False. The node never tells the sender <i>why</i> a message was rejected, which would only help an attacker.">
+      def _receive(self, blob, via):
+          try:
+              env = json.loads(self.identity.open(blob))              # 1. can we decrypt it?
+              sign_pub = bytes.fromhex(env["sign_pub"])
+              body = {k: v for k, v in env.items() if k != "sig"}
+              if not crypto.verify(sign_pub, bytes.fromhex(env["sig"]), crypto.canonical(body)):
+                  return False                                        # 2. is the signature real?
+              if crypto.key_hex(crypto.node_id_for(sign_pub)) != env["from"]:
+                  return False                                        # 3. does the key match the claimed sender?
+              if env["to"] != crypto.key_hex(self.id):
+                  return False                                        # 4. was it written for us?
+          except (crypto.CryptoError, ValueError, KeyError, TypeError):
+              return False
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/node.go" data-why="Go's version reads top to bottom as a list of ways to fail. Each <code>return false</code> is one check. This 'guard clause' style is typical Go.">
+      func (n *Node) receiveLocked(blob []byte, via string) bool {
+          plain, err := n.identity.Open(blob)                         // 1. can we decrypt it?
+          if err != nil {
+              return false
+          }
+          var env envelope
+          if json.Unmarshal(plain, &env) != nil {
+              return false
+          }
+          signPub, err1 := hex.DecodeString(env.SignPub)
+          sig, err2 := hex.DecodeString(env.Sig)
+          if err1 != nil || err2 != nil || !verify(signPub, sig, env.signed()) {
+              return false                                            // 2. is the signature real?
+          }
+          if nodeIDFor(signPub).String() != env.From || env.To != n.ID.String() {
+              return false                                            // 3 and 4
+          }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/node.rs" data-why="<code>let Ok(x) = ... else { return false }</code> unpacks a success or leaves. Notice Rust needs no try/except: a malformed message cannot throw, because every fallible step returns a value that must be unpacked.">
+      pub fn receive(&self, st: &mut State, blob: &[u8], via: &str) -> bool {
+          let Ok(plain) = self.identity.open(blob) else { return false };          // 1
+          let Ok(env) = serde_json::from_slice::<Envelope>(&plain) else { return false };
+          let (Ok(sign_pub), Ok(sig)) = (hex::decode(&env.sign_pub), hex::decode(&env.sig))
+              else { return false };
+          if !crypto::verify(&sign_pub, &sig, &env.signed_bytes()) {
+              return false;                                                        // 2
+          }
+          if crypto::node_id_for(&sign_pub).hex() != env.from || env.to != self.id.hex() {
+              return false;                                                        // 3 and 4
+          }
+    </script>
+  </div>
+
+  <h2>Hosting a web site with no web server</h2>
+  <p>A site is three levels of pointing:</p>
+  <script type="text/plain" class="code">
+    name "welcome"  ──►  index  ──►  index.html  ──►  blocks
+    (signed record)      (a small     how.html    ──►  blocks
+                          file)       style.css   ──►  blocks
+  </script>
+  <ul>
+    <li><b>The files</b> are stored exactly like any other file. Nothing new.</li>
+    <li><b>The index</b> is one more small file, listing each path and the link to its content.</li>
+    <li><b>The name</b> is the new part: a <i>signed record</i> stored in the DHT at the key <code>hash("name:welcome")</code>, saying "this name points at that index".</li>
+  </ul>
+  <p>Blocks can never change, because their address is their hash. A name must be able to change, so you can publish version 2. The rule that makes that safe is short:</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/node.py">
+      if existing is not None:
+          if existing["sign_pub"] != rec["sign_pub"]:
+              return False  # names are first-come: only the owner may update
+          if rec["seq"] < existing["seq"]:
+              return False  # and never back to an older version
+      return True
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/node.go">
+      if existing != nil {
+          if existing.SignPub != rec.SignPub {
+              return false // names are first-come: only the owner may update
+          }
+          if rec.Seq < existing.Seq {
+              return false
+          }
+      }
+      return true
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/node.rs">
+      // Names are first-come: only the owner may update, and never backwards.
+      right_place && existing.map_or(true, |old| old.sign_pub == self.sign_pub && self.seq >= old.seq)
+    </script>
+  </div>
+  <p>Every storing node applies that rule on its own. Nobody is "the registry". If a different key tries to take the name, each node refuses independently. The tests try exactly that and expect a refusal.</p>
+  <div class="note ops"><span class="tag">What you know it as</span><p>DNS, without the registrar. A name record is a signed pointer to content, like a DNS record pointing at an IP. The sequence number plays the role of the zone serial: higher wins, lower is ignored.</p></div>
+
+  <h2 id="origin">The security lesson: why sites get their own port</h2>
+  <p>The dashboard has an API that can take nodes offline and store files. Hosted sites are pages written by anybody. If both are served from the same address, a hosted page's JavaScript can call the API as if it were the dashboard. Flip the switch to see the difference.</p>
+  <div class="lab">
+    <div class="labtitle">One port or two?</div>
+    <div class="row">
+      <button class="btn" id="one">Everything on port 8787</button>
+      <button class="btn primary" id="two">Sites on port 8788 (what PiperNet does)</button>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>A script inside a hosted site tries to…</th><th>Result</th><th>Why</th></tr></thead>
+      <tbody id="origin-rows"></tbody>
+    </table></div>
+  </div>
+  <p>Browsers decide what a page may touch by its <b>origin</b>: scheme + host + port. Change the port and you are a different origin, however similar the address looks. Then two cheap server-side checks finish the job: refuse any write whose <code>Origin</code> header is not the dashboard's own, and refuse any request whose <code>Host</code> header is not localhost.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/server.py">
+      def _guard(self, req):
+          """Only accept requests addressed to loopback, and no cross-site writes."""
+          host = req.headers.get("host", "")
+          if host.rsplit(":", 1)[0] not in LOCAL_HOSTS:
+              raise HttpError(403, "this server only answers on localhost")
+          origin = req.headers.get("origin")
+          if req.method != "GET" and origin is not None and origin != f"http://{host}":
+              raise HttpError(403, "cross-origin requests are not allowed")
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/server.go" data-why="This lives in <code>wrap</code>, a function that wraps every handler. Middleware in Go is just a function that takes a handler and returns a handler.">
+      if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+          writeJSON(w, http.StatusForbidden, J{"error": "this server only answers on localhost"})
+          return
+      }
+      if origin := r.Header.Get("Origin"); r.Method != http.MethodGet && origin != "" && origin != "http://"+r.Host {
+          writeJSON(w, http.StatusForbidden, J{"error": "cross-origin requests are not allowed"})
+          return
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/server.rs" data-why="<code>guard</code> is registered once with <code>.layer(middleware::from_fn(guard))</code> and then runs before every route.">
+      async fn guard(req: Request, next: Next) -> Response {
+          // ... work out `host` and `hostname` from the Host header ...
+          if !["127.0.0.1", "localhost", "[::1]"].contains(&hostname) {
+              return Error::Forbidden("this server only answers on localhost".into()).into_response();
+          }
+          if req.method() != Method::GET {
+              if let Some(origin) = req.headers().get(header::ORIGIN) {
+                  if origin.to_str().ok() != Some(format!("http://{host}").as_str()) {
+                      return Error::Forbidden("cross-origin requests are not allowed".into()).into_response();
+                  }
+              }
+          }
+          next.run(req).await
+      }
+    </script>
+  </div>
+  <div class="note me">
+    <span class="tag">How I actually got here</span>
+    <p>My first attempt was a clever one: a single port, with a header telling the browser to sandbox hosted pages. It broke the demo site's stylesheet in the browser I was testing with. I replaced it with the boring, standard design above. Clever security is fragile; boring security gets tested by the whole internet every day. Reach for boring.</p>
+  </div>
+
+  <h2>Check yourself</h2>
+  <details class="q"><summary>The mailbox nodes can see who a message is <i>for</i>. Can they see who it is <i>from</i>?</summary><div><p>Not from the sealed blob: the sender's id is inside the encryption. That is why sealing uses a throw-away key pair and not the sender's own. (In the simulation they do see which node handed it over, as any network hop would.)</p></div></details>
+  <details class="q"><summary>Why does check 3 matter if the signature already verified?</summary><div><p>A signature only proves "whoever holds <i>this</i> key wrote it". An attacker can sign with their own key and simply <i>claim</i> to be someone else in the "from" field. Check 3 ties the claimed id to the key that signed.</p></div></details>
+  <details class="q"><summary>A hosted page on port 8788 sends a POST to <code>http://127.0.0.1:8787/api/nodes</code>. The browser does send it. What stops it?</summary><div><p>The browser attaches <code>Origin: http://127.0.0.1:8788</code>. The server compares that with its own address, sees a mismatch, and answers 403 before doing anything. There is a test for precisely this in all three languages.</p></div></details>
+</main>
+<script src="site.js"></script>
+<script>
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fake = (text, n) => { let h = 2166136261; const out = []; for (let i = 0; i < n; i++) { h = Math.imul(h ^ text.charCodeAt(i % (text.length || 1)) ^ i, 16777619); out.push(((h >>> 8) & 255).toString(16).padStart(2, '0')); } return out.join(''); };
+function seal() {
+  const text = document.getElementById('msg').value;
+  const env = `{"id":"${fake(text, 4)}", "from":"3f9a…(laptop-01)", "to":"adc6…(phone-05)", "ts":1794596237, "text":"${esc(text)}"}`;
+  document.getElementById('e1').innerHTML = env;
+  document.getElementById('e2').innerHTML = `sig = ${fake('s' + text, 24)}… <span style="color:var(--muted)">(64 bytes, changes completely if one letter of the envelope changes)</span>`;
+  document.getElementById('e3').innerHTML = `${fake('e' + text, 8)}… <span style="color:var(--muted)">throw-away public key</span> · ${fake('n' + text, 6)}… <span style="color:var(--muted)">nonce</span> · ${fake('c' + text, Math.min(60, 20 + text.length))}… <span style="color:var(--muted)">ciphertext: no names, no text, nothing readable</span>`;
+  document.getElementById('e4').innerHTML = `laptop-01: ${esc(text)} <span class="chip ok">signature valid</span>`;
+}
+document.getElementById('msg').oninput = seal; seal();
+
+const ROWS = [
+  ['read <code>/api/state</code> (every node, file and site)', ['yes', 'Same origin as the dashboard, so the browser hands over the response.'], ['no', 'Different origin, and the API sends no permission headers, so the browser withholds the response.']],
+  ['POST <code>/api/nodes/phone-01/kill</code>', ['yes', 'Same origin: the request looks exactly like the dashboard\'s own.'], ['no', 'The browser adds <code>Origin: http://127.0.0.1:8788</code>. The server sees it is not its own origin and answers 403.']],
+  ['upload a file through <code>/api/files</code>', ['yes', 'Same origin again.'], ['no', 'Same Origin check, 403.']],
+  ['show its own HTML, CSS and images', ['ok', 'Works.'], ['ok', 'Works. Isolation costs the site nothing.']],
+];
+function origin(two) {
+  document.getElementById('one').classList.toggle('primary', !two);
+  document.getElementById('two').classList.toggle('primary', two);
+  document.getElementById('origin-rows').innerHTML = ROWS.map(r => { const [v, why] = r[two ? 2 : 1]; return `<tr><td>${r[0]}</td><td class="${v === 'yes' ? 'yes' : 'no'}">${v === 'yes' ? 'succeeds' : v === 'no' ? 'blocked' : 'fine'}</td><td>${why}</td></tr>`; }).join('');
+}
+document.getElementById('one').onclick = () => origin(false);
+document.getElementById('two').onclick = () => origin(true);
+origin(true);
+</script>
+</body>
+</html>

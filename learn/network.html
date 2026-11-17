@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The network · Study notes</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  .bits { font: 15px/1.7 var(--mono); }
+  .bits .d { color: var(--red); font-weight: 700; } .bits .s { color: var(--muted); }
+</style>
+</head>
+<body data-page="network">
+<main>
+  <p class="kicker">Project 2 · PiperNet · the foundation</p>
+  <h1>The network: finding things with no directory</h1>
+  <p class="lede">Twenty-four devices, no server, no list of who is online. One of them wants the block whose name is <code>a83d28ff…</code>. Who has it, and how do you reach them in a few hops? This page answers that. Everything else in PiperNet is built on the answer.</p>
+
+  <div class="note ops">
+    <span class="tag">What you know it as</span>
+    <p>This is service discovery and sharding with nobody in charge. Consul or etcd keeps a central table of "who is where". A <b>distributed hash table</b> (DHT) spreads that table across all the members, so there is nothing central to fail. BitTorrent and IPFS use the design on this page, called <b>Kademlia</b>.</p>
+  </div>
+
+  <h2>Idea 1: everything gets an id from the same space</h2>
+  <p>Every node has an id. Every piece of data has a key. Both are just big numbers of the same size (160 bits here), made by hashing: a node's id is the hash of its public key, a block's key is the hash of its contents.</p>
+  <p>Because nodes and data share one number line, there is a natural rule for where data lives: <b>a block is stored on the nodes whose ids are closest to its key.</b> No table needed. Anyone can work out where a block should be from its name alone.</p>
+
+  <h2>Idea 2: "closest" means XOR</h2>
+  <p>Kademlia measures distance by XOR-ing two ids and reading the result as a number. XOR compares bit by bit: same bits give 0, different bits give 1. So two ids that agree on their leading bits are close, and the first bit where they differ decides almost everything.</p>
+  <div class="lab">
+    <div class="labtitle">XOR distance calculator</div>
+    <p class="hint">Small 6-bit ids (0 to 63) so you can see every bit. The real ones are 160 bits and work identically.</p>
+    <div class="row">
+      <label for="xa">A</label><input type="range" id="xa" min="0" max="63" value="22">
+      <label for="xb">B</label><input type="range" id="xb" min="0" max="63" value="19">
+    </div>
+    <div class="out bits" id="xor"></div>
+  </div>
+  <p>Why XOR and not ordinary subtraction? It has two properties that make the routing work. The distance from A to B equals the distance from B to A, so if I know you, you probably know me. And for any target, every node has a <i>different</i> distance to it, so "the closest node" is never a tie.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/node.py" data-why="Python integers have no size limit, so a 160-bit id is just an <code>int</code> and <code>^</code> is XOR. One line.">
+      def closest(self, target: int, n: int = K) -> list[Contact]:
+          return sorted(self.all(), key=lambda c: c.id ^ target)[:n]
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/crypto.go" data-why="Go has no 160-bit number type, so the id is 20 bytes. To compare two distances we walk the bytes from the most significant end and stop at the first difference.">
+      type ID [20]byte
+
+      // closer reports whether a is nearer to target than b, by XOR distance.
+      func closer(a, b, target ID) bool {
+          for i := range target {
+              da, db := a[i]^target[i], b[i]^target[i]
+              if da != db {
+                  return da < db
+              }
+          }
+          return false
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/crypto.rs" data-why="Also 20 bytes. Rust compares arrays element by element from the front, which for big-endian bytes is the same as comparing the numbers. So the XOR result can be used directly as a sort key.">
+      pub struct Id(pub [u8; 20]);
+
+      pub fn distance(&self, other: &Id) -> [u8; 20] {
+          std::array::from_fn(|i| self.0[i] ^ other.0[i])
+      }
+
+      // used as:  contacts.sort_by_key(|c| c.id.distance(target));
+    </script>
+  </div>
+
+  <h2>Idea 3: know your neighbours well, and strangers a little</h2>
+  <p>A node cannot remember everyone. So it keeps a <b>routing table</b> of "buckets". Bucket <i>i</i> holds peers whose id first differs from its own at bit <i>i</i>. Each bucket holds at most <i>k</i> peers (8 in PiperNet).</p>
+  <p>The far half of the network all lands in one bucket, so the node remembers only 8 of them. The nearest handful each get a bucket almost to themselves. The result: a node knows its own neighbourhood in detail and has a few contacts in every distant region. That is enough to route anywhere.</p>
+
+  <h2>Idea 4: ask, get closer, ask again</h2>
+  <p>To find the nodes closest to a target, a node asks the closest peers it knows: "who do <i>you</i> know near this target?" Each answer names peers that are closer. It asks those. Every round at least halves the remaining distance, so even a million nodes take about twenty rounds.</p>
+  <div class="lab">
+    <div class="labtitle">Watch a lookup</div>
+    <p class="hint">14 nodes with 6-bit ids on a ring. Pick who is searching and what for, then step. Each round asks up to 2 peers at once; the search ends when the 3 closest known nodes have all been asked.</p>
+    <div class="row">
+      <label for="src">Searching node</label><select id="src"></select>
+      <label for="tgt">Target key</label><input type="range" id="tgt" min="0" max="63" value="45" style="max-width:180px"><span class="chip blue" id="tgt-v"></span>
+    </div>
+    <svg id="ring" viewBox="0 0 440 440" style="width:100%;max-width:440px;display:block;margin:0 auto" role="img" aria-label="Lookup on a ring of nodes"></svg>
+    <div class="row">
+      <button class="btn primary" id="step">Next round</button>
+      <button class="btn" id="restart">Restart</button>
+      <span><span class="chip blue">target</span> <span class="chip ok">asked</span> <span class="chip warn">heard of</span> <span class="chip pink">searching</span></span>
+    </div>
+    <div class="out" id="trace"></div>
+  </div>
+  <p>That loop is the single most important function in PiperNet. Storing a file, fetching a file, sending a message and resolving a site name all begin by calling it.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/node.py (shortened)" data-why="<code>asyncio.gather</code> sends all the questions and waits for all the answers. Python runs this on one thread: while it waits on the network, other nodes get their turn.">
+      while True:
+          cands = sorted((c for c in short.values() if c.id not in dead),
+                         key=lambda c: c.id ^ target)[:K]
+          todo = [c for c in cands if c.id not in queried][:ALPHA]
+          if not todo:
+              break                      # the K closest have all been asked
+          queried.update(c.id for c in todo)
+          results = await asyncio.gather(*(self._query(c, target, want) for c in todo))
+          for c, r in zip(todo, results):
+              if r is None:
+                  dead.add(c.id)         # no answer: forget it
+                  continue
+              for nc in r["nodes"]:
+                  short.setdefault(nc.id, nc)   # remember anyone new
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/node.go (shortened)" data-why="<code>go func()</code> starts each question on its own lightweight thread (a goroutine). The <code>WaitGroup</code> is a counter: add one per goroutine, each calls <code>Done</code>, and <code>Wait</code> blocks until the count is back to zero.">
+      results := make([]*Response, len(todo))
+      var wg sync.WaitGroup
+      for i, c := range todo {
+          wg.Add(1)
+          go func() {
+              defer wg.Done()
+              if res, err := n.call(c, req); err == nil {
+                  results[i] = &res
+              }
+          }()
+      }
+      wg.Wait()
+
+      for i, c := range todo {
+          r := results[i]
+          if r == nil {
+              dead[c.ID] = true          // no answer: forget it
+              continue
+          }
+          for _, nc := range r.Nodes {
+              if _, known := short[nc.ID]; !known && nc.ID != n.ID {
+                  short[nc.ID] = nc      // remember anyone new
+              }
+          }
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/node.rs (shortened)" data-why="<code>join_all</code> is Rust's <code>gather</code>. <code>let Ok(reply) = reply else { ... }</code> means 'unpack the success, or run this block for the failure'. The compiler insists both cases are handled.">
+      // Ask up to ALPHA peers at once and wait for all the answers.
+      let replies = join_all(todo.iter().map(|c| self.call(c, req.clone()))).await;
+
+      for (c, reply) in todo.iter().zip(replies) {
+          let Ok(reply) = reply else {
+              dead.insert(c.id);         // no answer: forget it
+              continue;
+          };
+          for nc in reply.nodes {
+              if nc.id != self.id {
+                  short.entry(nc.id).or_insert(nc);   // remember anyone new
+              }
+          }
+      }
+    </script>
+  </div>
+
+  <h2>The wire is pretend, and that was the point</h2>
+  <p>You chose a simulated network, so all 24 nodes live in one program. A "network request" is a function call with a pause before and after. Here is the whole wire:</p>
+  <script type="text/plain" class="code" data-file="pipernet/network.py (shortened)">
+    async def rpc(self, src, dst_id, method, payload):
+        dst = self.nodes.get(dst_id)
+        ok = dst is not None and dst.online and self.rng.random() >= self.loss
+        self.emit("rpc", src=src.name, dst=dst.name if dst else None, m=method, ok=ok)
+        if not ok:
+            await asyncio.sleep(self.timeout)     # nobody answers: wait, then give up
+            raise Unreachable(method)
+        await asyncio.sleep(self._delay())        # the request travels
+        result = dst.handle(src.contact, method, payload)
+        await asyncio.sleep(self._delay())        # the reply travels back
+        return result
+  </script>
+  <p>Three things to notice. Latency is a <code>sleep</code>. Packet loss is one comparison with a random number. And the line with <code>emit</code> is where every dot you see flying across the dashboard comes from.</p>
+  <div class="note ops">
+    <span class="tag">For your day job</span>
+    <p>This is why the dashboard's latency and loss sliders work: all traffic passes through one function, so faults can be injected in one place. Tools like Toxiproxy and Chaos Mesh do the same for real systems. If you ever design a service, give it one narrow place where all outbound calls go. You will thank yourself during the first incident.</p>
+  </div>
+
+  <h2>Check yourself</h2>
+  <details class="q"><summary>Node ids are hashes of public keys. Why not let nodes pick their own id?</summary><div><p>Because where you sit on the ring decides what data you hold. If you could choose your id, you could park yourself next to a particular file and be the one who stores it, then refuse to serve it. Tying the id to a key you must own makes that much harder. (PiperNet does not fully defend against this; see the limits in the README.)</p></div></details>
+  <details class="q"><summary>In the lookup lab, why does the search sometimes ask nodes that turn out not to be the closest?</summary><div><p>It can only ask peers it has heard of. Early on it knows few, so it asks the best of a poor selection. Their answers reveal better candidates. That is the algorithm working as designed, not waste.</p></div></details>
+  <details class="q"><summary>A node stops answering. What does its neighbour do about it?</summary><div><p>After one retry, it removes the silent node from its routing table and marks any blocks that node was responsible for as needing repair. The next page picks up the story there.</p></div></details>
+</main>
+<script src="site.js"></script>
+<script>
+const bin = n => n.toString(2).padStart(6, '0');
+// ---- XOR calculator
+function xorCalc() {
+  const a = +document.getElementById('xa').value, b = +document.getElementById('xb').value, x = a ^ b;
+  const mark = n => [...bin(n)].map((ch, i) => `<span class="${bin(x)[i] === '1' ? 'd' : 's'}">${ch}</span>`).join('');
+  const top = x === 0 ? -1 : 5 - bin(x).indexOf('1');
+  document.getElementById('xor').innerHTML =
+    `A = ${String(a).padStart(2)}   ${mark(a)}\nB = ${String(b).padStart(2)}   ${mark(b)}\n         ------\nXOR      ${mark(x)}  = distance ${x}\n\n` +
+    (x === 0 ? 'Identical ids: distance 0.' : `They first differ at bit ${top} (counting from 0 on the right), so B goes in A's bucket ${top}.\nThat bucket covers ${2 ** top} possible id${top ? 's' : ''}: the further away, the more ids share a bucket.`);
+}
+document.getElementById('xa').oninput = document.getElementById('xb').oninput = xorCalc; xorCalc();
+
+// ---- lookup lab: a tiny Kademlia with 6-bit ids, k = 3, alpha = 2
+const IDS = [3, 9, 14, 19, 22, 27, 33, 38, 41, 46, 50, 55, 58, 62], KK = 3, ALPHA = 2, BUCKET = 2;
+const tables = {};
+IDS.forEach(id => { // each node knows up to BUCKET peers per bucket, picked deterministically
+  const buckets = {};
+  IDS.filter(o => o !== id).sort((p, q) => ((p * 7 + id) % 13) - ((q * 7 + id) % 13)).forEach(o => {
+    const b = 31 - Math.clz32(o ^ id); (buckets[b] = buckets[b] || []).length < BUCKET && buckets[b].push(o);
+  });
+  tables[id] = Object.values(buckets).flat();
+});
+const closest = (list, target, n) => [...list].sort((p, q) => (p ^ target) - (q ^ target)).slice(0, n);
+const srcSel = document.getElementById('src'), tgt = document.getElementById('tgt');
+srcSel.innerHTML = IDS.map(id => `<option value="${id}">node ${id} (${bin(id)})</option>`).join(''); srcSel.value = 9;
+let S;
+function restart() {
+  const src = +srcSel.value, target = +tgt.value;
+  S = { src, target, short: new Set(closest(tables[src], target, KK)), asked: new Set(), round: 0, lines: [], edges: [], done: false };
+  S.lines.push(`Node ${src} wants the nodes closest to key ${target} (${bin(target)}).`, `From its own routing table it starts with: ${[...S.short].join(', ')}.`);
+  document.getElementById('tgt-v').textContent = `${target} = ${bin(target)}`;
+  draw();
+}
+function step() {
+  if (S.done) return;
+  const best = closest(S.short, S.target, KK), todo = best.filter(id => !S.asked.has(id)).slice(0, ALPHA);
+  S.edges = [];
+  if (!todo.length) {
+    S.done = true;
+    const truth = closest(IDS.filter(id => id !== S.src), S.target, KK);
+    S.lines.push(`Done in ${S.round} round${S.round === 1 ? '' : 's'}. Closest nodes found: ${best.join(', ')}.`,
+      best.join() === truth.join() ? `That matches the true answer (checked against all ${IDS.length} nodes), after asking only ${S.asked.size} of them.` : `True answer: ${truth.join(', ')}.`);
+    return draw();
+  }
+  S.round++;
+  todo.forEach(id => {
+    S.asked.add(id); S.edges.push(id);
+    const reply = closest(tables[id].filter(o => o !== S.src), S.target, KK), fresh = reply.filter(o => !S.short.has(o));
+    reply.forEach(o => S.short.add(o));
+    S.lines.push(`Round ${S.round}: asked node ${id} (distance ${id ^ S.target}). It suggested ${reply.join(', ')}${fresh.length ? ` — new to us: ${fresh.join(', ')}` : ' — nothing new'}.`);
+  });
+  draw();
+}
+function draw() {
+  const pos = id => { const a = id / 64 * 2 * Math.PI - Math.PI / 2; return [220 + 170 * Math.cos(a), 220 + 170 * Math.sin(a)]; };
+  const best = new Set(S.done ? closest(S.short, S.target, KK) : []);
+  const [tx, ty] = pos(S.target), [sx, sy] = pos(S.src);
+  let h = `<circle cx="220" cy="220" r="170" fill="none" stroke="var(--border)"/>`;
+  S.edges.forEach(id => { const [x, y] = pos(id); h += `<path d="M${sx},${sy} Q220,220 ${x},${y}" fill="none" stroke="var(--accent)" stroke-width="2"/>`; });
+  h += `<circle cx="${tx}" cy="${ty}" r="7" fill="none" stroke="var(--blue)" stroke-width="2.5" stroke-dasharray="3 2"/><text x="${220 + 196 * (tx - 220) / 170}" y="${220 + 196 * (ty - 220) / 170 + 4}" text-anchor="middle" font-size="11" fill="var(--blue)">key ${S.target}</text>`;
+  IDS.forEach(id => {
+    const [x, y] = pos(id);
+    const fill = id === S.src ? 'var(--pink)' : S.asked.has(id) ? 'var(--accent)' : S.short.has(id) ? 'var(--amber)' : 'var(--raised)';
+    const dark = id === S.src || S.asked.has(id) || S.short.has(id);
+    h += `<circle cx="${x}" cy="${y}" r="${best.has(id) ? 17 : 14}" fill="${fill}" stroke="${best.has(id) ? 'var(--ink)' : 'var(--muted)'}" stroke-width="${best.has(id) ? 3 : 1}"/><text x="${x}" y="${y + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="${dark ? 'var(--bg)' : 'var(--ink)'}">${id}</text>`;
+  });
+  document.getElementById('ring').innerHTML = h;
+  document.getElementById('trace').textContent = S.lines.join('\n');
+  const btn = document.getElementById('step'); btn.disabled = S.done; btn.textContent = S.done ? 'Finished' : 'Next round';
+}
+document.getElementById('step').onclick = step;
+document.getElementById('restart').onclick = restart;
+srcSel.onchange = tgt.oninput = restart;
+restart();
+</script>
+</body>
+</html>

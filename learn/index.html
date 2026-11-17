@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Start here · Study notes</title>
+<link rel="stylesheet" href="site.css">
+</head>
+<body data-page="index">
+<main>
+  <p class="kicker">Study notes for two projects, three languages</p>
+  <h1>Start here</h1>
+  <p class="lede">You asked for something you can read, poke at and learn from. These pages walk through everything in your <code>H:\Projects</code> folder: what each piece does, why it is built that way, and how the same idea looks in Python, JavaScript, Go and Rust.</p>
+
+  <div class="note me">
+    <span class="tag">A note from me to you</span>
+    <p>You told me you are a DevOps engineer early in your career, with some coding behind you. That is a good place to learn this from. Most of what these projects do, you already operate every day under other names: replicas, health checks, self-healing, service discovery, content hashes. So throughout these pages I point at the thing you already know first, and then show what it looks like from the inside.</p>
+    <p>I have also been honest about where I got things wrong while building this. Those parts are worth more than the parts that went smoothly.</p>
+  </div>
+
+  <h2>What is in the folder</h2>
+  <div class="cards">
+    <div class="card"><span class="n">PROJECT 1 · small</span><h3>simple-blockchain</h3><p>About 150 lines. Blocks, hashes, mining, tamper detection. In JavaScript, Go and Rust, and all three produce identical hashes.</p></div>
+    <div class="card"><span class="n">PROJECT 2 · large</span><h3>pipernet</h3><p>A simulated peer-to-peer internet: storage, encrypted messaging, web hosting and a compression codec. In Python, Go and Rust, sharing one dashboard.</p></div>
+    <div class="card"><span class="n">THIS FOLDER</span><h3>learn</h3><p>The pages you are reading. Plain HTML files: double-click to open, no server needed.</p></div>
+  </div>
+  <p>Start with the blockchain. It is small enough to hold in your head, and it teaches the one idea PiperNet leans on everywhere: <b>name a piece of data by its hash, and nobody can change it without you noticing.</b></p>
+
+  <h2>The map of PiperNet</h2>
+  <p>PiperNet is built in layers. Each layer only talks to the one below it. Click a layer to see what it does and where it lives in each language.</p>
+  <div class="lab">
+    <div class="labtitle">Click a layer</div>
+    <svg id="stack" viewBox="0 0 700 330" role="img" aria-label="PiperNet layers" style="width:100%;height:auto;margin-top:8px"></svg>
+    <div id="layer-info" class="out" style="white-space:normal;font-family:inherit;font-size:15px;margin-top:8px"></div>
+  </div>
+
+  <h2>Prefer to watch it happen?</h2>
+  <p>The <a href="explorer.html"><b>Flow Explorer</b></a> plays both projects back one message at a time: mining a block, storing a file, a node dying and the network healing, a hosted page attacking the API. Thirteen flows, each with a diagram, a sequence view and the place in the code for all three languages.</p>
+
+  <h2>A reading order that works</h2>
+  <div class="cards">
+    <a class="card" href="approach.html"><span class="n">1</span><h3>How I approached it</h3><p>From a one-line request to a working system. The method, and the mistakes.</p></a>
+    <a class="card" href="blockchain.html"><span class="n">2</span><h3>Blockchain</h3><p>Hashes and chains, with a tamper-it-yourself lab. Your first Go and Rust.</p></a>
+    <a class="card" href="network.html"><span class="n">3</span><h3>The network</h3><p>How nodes find each other with no directory. XOR distance, step by step.</p></a>
+    <a class="card" href="storage.html"><span class="n">4</span><h3>Storage</h3><p>Chunks, replicas and self-healing. Kill nodes and watch.</p></a>
+    <a class="card" href="services.html"><span class="n">5</span><h3>Messages & sites</h3><p>End-to-end encryption, offline mailboxes, and a security lesson about ports.</p></a>
+    <a class="card" href="codec.html"><span class="n">6</span><h3>Middle-out</h3><p>A real compressor. Type text and watch it find the repeats.</p></a>
+    <a class="card" href="languages.html"><span class="n">7</span><h3>Python · Go · Rust</h3><p>The same code three ways: concurrency, errors, shared state.</p></a>
+    <a class="card" href="ops.html"><span class="n">8</span><h3>Run, test, ship</h3><p>Build and test all of it, plus exercises aimed at your day job.</p></a>
+  </div>
+  <p>Tick "I understand this page" at the bottom of each one. It is saved in your browser, and the page gets a check mark in the bar at the top.</p>
+
+  <h2>You already know more of this than you think</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>In these projects</th><th>What you know it as</th><th>Where to read</th></tr></thead>
+    <tbody>
+      <tr><td>Every block is stored on 3 nodes</td><td>Replica count on a Deployment or a database</td><td><a href="storage.html">Storage</a></td></tr>
+      <tr><td>Nodes ping their stalest peers</td><td>Liveness probes, health checks</td><td><a href="storage.html">Storage</a></td></tr>
+      <tr><td>A dead node's blocks get copied again</td><td>A controller's reconcile loop: compare desired with actual, fix the gap</td><td><a href="storage.html">Storage</a></td></tr>
+      <tr><td>Find the nodes closest to a key</td><td>Consistent hashing, sharding, service discovery</td><td><a href="network.html">The network</a></td></tr>
+      <tr><td>A block's address is its hash</td><td>Docker image digests (<code>sha256:…</code>), Git commit ids</td><td><a href="blockchain.html">Blockchain</a></td></tr>
+      <tr><td>Messages wait in mailboxes</td><td>A message queue with store-and-forward</td><td><a href="services.html">Messages & sites</a></td></tr>
+      <tr><td>Sites served from a second port</td><td>Separate origins, least privilege, blast radius</td><td><a href="services.html">Messages & sites</a></td></tr>
+      <tr><td>Latency and packet-loss sliders</td><td>Chaos engineering, fault injection</td><td><a href="ops.html">Run, test, ship</a></td></tr>
+      <tr><td>One script checks all three versions agree</td><td>A contract test in a CI pipeline</td><td><a href="ops.html">Run, test, ship</a></td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>Run something before you read anything</h2>
+  <p>Reading sticks better when the thing is alive on your screen. Open a terminal in <code>H:\Projects\pipernet</code> and start the dashboard, then keep it open in a browser tab while you read.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="in H:\Projects\pipernet">
+      python -m pipernet up --open
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="in H:\Projects\pipernet">
+      go run ./go up
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="in H:\Projects\pipernet\rust">
+      cargo run --release -- up
+    </script>
+  </div>
+  <p>All three open the same dashboard at <a href="http://127.0.0.1:8787">http://127.0.0.1:8787</a>. Only one can run at a time on the default port. With the same seed, all three build the same network: the same node names with the same ids in the same places on the ring.</p>
+  <div class="note">
+    <span class="tag">Tip</span>
+    <p>Clicking a language tab on any code box switches every code box to that language, and the choice is remembered across pages. Pick the one you want to study today.</p>
+  </div>
+</main>
+<script src="site.js"></script>
+<script>
+const LAYERS = [
+  { name: 'Dashboard and CLI', color: 'var(--pink)', what: 'What you see and type. The dashboard is one HTML file shared by all three backends; the CLI sends HTTP requests to whichever backend is running.', files: ['pipernet/web/index.html, pipernet/cli.py', 'go/main.go', 'rust/src/cli.rs'] },
+  { name: 'HTTP server', color: 'var(--pink)', what: 'Turns web requests into calls on the simulation. Two ports: one for the dashboard and API, one for hosted sites, so a hosted page cannot touch the API.', files: ['pipernet/server.py', 'go/server.go', 'rust/src/server.rs'] },
+  { name: 'Files · Messages · Sites', color: 'var(--blue)', what: 'The three services people actually use. Each is a thin layer of rules on top of "store this block" and "find that block".', files: ['pipernet/files.py, sites.py (messaging is in node.py)', 'go/files.go, sites.go, node.go', 'rust/src/files.rs, sites.rs, node.rs'] },
+  { name: 'Middle-out codec · Crypto', color: 'var(--amber)', what: 'Two toolboxes with no knowledge of the network. One shrinks bytes, the other signs and encrypts them. Because they stand alone, they were the easiest parts to test.', files: ['pipernet/middleout.py, crypto.py', 'go/middleout.go, crypto.go', 'rust/src/middleout.rs, crypto.rs'] },
+  { name: 'Node: routing, lookup, repair', color: 'var(--accent)', what: 'The heart. Each node keeps a routing table, answers a handful of requests, and can find the nodes closest to any key. Replication and self-healing live here.', files: ['pipernet/node.py', 'go/node.go', 'rust/src/node.rs'] },
+  { name: 'Simulated network', color: 'var(--accent)', what: 'The pretend wire. A request is an ordinary function call wrapped in a delay, a chance of loss and a timeout. Swap this layer for real sockets and the layers above would not need to change.', files: ['pipernet/network.py, sim.py', 'go/network.go, sim.go', 'rust/src/network.rs, sim.rs'] },
+];
+const svg = document.getElementById('stack'), info = document.getElementById('layer-info');
+let picked = study.store.get('layer', 4);
+function draw() {
+  svg.innerHTML = LAYERS.map((l, i) => {
+    const y = 8 + i * 53, on = i === picked;
+    return `<g data-i="${i}" style="cursor:pointer" tabindex="0" role="button" aria-label="${l.name}">
+      <rect x="${on ? 20 : 40}" y="${y}" width="${on ? 660 : 620}" height="44" rx="8" fill="${on ? l.color : 'var(--raised)'}" stroke="${l.color}" stroke-width="1.5"/>
+      <text x="350" y="${y + 27}" text-anchor="middle" font-size="15" font-weight="600" fill="${on ? 'var(--bg)' : 'var(--ink)'}">${l.name}</text></g>`;
+  }).join('');
+  const l = LAYERS[picked];
+  info.innerHTML = `<b>${l.name}.</b> ${l.what}<br><br><span class="chip blue">Python</span> <code>${l.files[0]}</code><br><span class="chip ok">Go</span> <code>${l.files[1]}</code><br><span class="chip warn">Rust</span> <code>${l.files[2]}</code>`;
+}
+const choose = e => { const g = e.target.closest('g'); if (g) { picked = +g.dataset.i; study.store.set('layer', picked); draw(); } };
+svg.addEventListener('click', choose);
+svg.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(e); } });
+draw();
+</script>
+</body>
+</html>

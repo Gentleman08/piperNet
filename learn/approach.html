@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How I approached it · Study notes</title>
+<link rel="stylesheet" href="site.css">
+</head>
+<body data-page="approach">
+<main>
+  <p class="kicker">The method</p>
+  <h1>How I approached it</h1>
+  <p class="lede">You asked me to "build a PiperNet". That is one sentence for something that could take a company years. This page is how I got from that sentence to working software, written so you can reuse the method on your own problems.</p>
+
+  <div class="note me">
+    <span class="tag">The short version</span>
+    <p>Find out what is actually being asked. Cut it into pieces that can each be proven to work on their own. Build the riskiest piece first. Never trust code you have not run. When something breaks, find the cause before you reach for a fix.</p>
+    <p>None of that is specific to code. You can run an incident, a migration or a pipeline redesign the same way.</p>
+  </div>
+
+  <h2>The seven steps, in the order they happened</h2>
+  <div class="lab">
+    <div class="labtitle">Step through it</div>
+    <ol class="stepper">
+      <li><b>Ask before building, but only what matters.</b>
+        "PiperNet" comes from a TV show; it has no specification. It could mean file storage, chat, web hosting, or only the compression. I asked you four questions, and each one would have changed the design: which core, which language, what interface, what kind of network. You answered "all of them, Python, CLI plus dashboard, simulated".
+        <br><br>I did not ask about things with an obvious default, such as which hash function to use. Asking about everything is as unhelpful as asking about nothing. A good test: <i>would a different answer make me build something different?</i></li>
+      <li><b>Turn the answers into constraints.</b>
+        "Simulated" was the most important word you gave me. It meant no real sockets, no firewalls, no two machines. So I could make a network request an ordinary function call with a delay around it. That one decision removed most of the hard problems and let the interesting ideas stay.
+        <br><br>Look for the answer that makes the problem smaller. There usually is one.</li>
+      <li><b>Cut it into layers that do not know about each other.</b>
+        I drew the stack you saw on the first page before writing any code. The compressor knows nothing about the network. The network knows nothing about files. Files know nothing about web sites. Each layer has a few plain functions the layer above calls.
+        <br><br>The payoff comes later: when a bug appears, the layer boundaries tell you where it cannot be.</li>
+      <li><b>Build the riskiest piece first.</b>
+        The compressor was the piece I was least sure about. It has bit-level packing, a Huffman coder, and a matching trick I had made up. If it turned out too slow or too fiddly, the plan needed to change, and I wanted to know that in the first ten minutes, not the last.
+        <br><br>So it was the first file I wrote, and I tested it on empty input, one byte, random bytes and 200 random strings before touching anything else.</li>
+      <li><b>Write the tests while the design is still soft.</b>
+        Before the server or dashboard existed, I wrote 22 tests against the core: does a lookup find the truly closest nodes, does a file survive two nodes dying, does a forged message get dropped. They all passed, which told me the foundation was sound before I built on it.
+        <br><br>Tests are not a tax you pay at the end. They are how you find out early that you are wrong.</li>
+      <li><b>Run the real thing and look at it.</b>
+        Passing tests are a claim. I started the server, opened the dashboard, clicked through it, and took nodes offline. That is where the three bugs below showed up. None of them could have been found by reading the code.</li>
+      <li><b>Say plainly what is not done.</b>
+        The README lists what the simulation does not defend against. The codec loses to zlib on normal data and I say so. When I ran out of time partway through the Rust port, I told you exactly which parts had never run. You can only trust a report that also tells you the bad news.</li>
+    </ol>
+  </div>
+
+  <h2>Where I got it wrong</h2>
+  <p>Every one of these was found by running the software, not by thinking harder. For each one, notice the gap between the <i>symptom</i> and the <i>cause</i>.</p>
+
+  <h3>1. The buttons that sometimes ignored clicks</h3>
+  <p><b>Symptom:</b> my automated click on "Show on ring" failed with "element removed". <b>Tempting fix:</b> retry the click. <b>Cause:</b> the dashboard rebuilt every list from scratch once a second. If the rebuild landed between your mouse-down and mouse-up, the button you pressed no longer existed, and the click was lost. A real person would have hit this about one click in ten and blamed themselves.</p>
+  <p><b>Real fix:</b> only touch the page when the content actually changed.</p>
+  <script type="text/plain" class="code" data-file="pipernet/web/index.html">
+    // Lists refresh every second; only touch the DOM when something changed
+    // so clicks and focus survive.
+    function setHTML(sel, html) {
+      if (htmlCache[sel] !== html) { htmlCache[sel] = html; $(sel).innerHTML = html; }
+    }
+  </script>
+  <div class="note ops"><span class="tag">For your day job</span><p>A flaky test is often a real bug wearing a disguise. "Retry until green" would have hidden this one for ever.</p></div>
+
+  <h3>2. The demo site with no styling</h3>
+  <p><b>Symptom:</b> the hosted demo page loaded as plain black-on-white text. <b>First guess:</b> wrong content type on the stylesheet. I checked the headers and they were correct, so that guess was dead. <b>Cause:</b> I had tried to isolate hosted pages with a browser sandbox header, and this browser refused to load a stylesheet into a sandboxed page.</p>
+  <p><b>Real fix:</b> I dropped the clever trick and used the standard one: serve hosted sites from a different port. Browsers treat a different port as a different origin, so a hosted page cannot read or call the API. It is simpler, it works everywhere, and it is how real gateways do it. The <a href="services.html#origin">Messages & sites</a> page has a demo.</p>
+
+  <h3>3. A crash on the very first Rust test run</h3>
+  <p><b>Symptom:</b> eleven of fifteen Rust tests failed with "index out of bounds: the index is 18446744073709551615". That absurd number is the clue: it is −1 stored in an unsigned integer. <b>Cause:</b> I used −1 to mean "no earlier position" in a list, and an iterator looked one step too far and used that −1 as an array index.</p>
+  <p>Python would have quietly read the <i>last</i> element (<code>list[-1]</code> is legal there) and produced subtly worse compression with no error. Rust stopped the program at the exact line. Same mistake, very different afternoon.</p>
+
+  <h3>4. Two toolchain surprises</h3>
+  <p>Fetching the newest Go crypto library silently downloaded a whole newer Go compiler, because that library version demanded it. And Rust would not link at first, because the newest Windows bindings need a tool this machine does not have. In both cases the fix was the same: <b>pin an older version that fits the machine you have.</b> You will do this for the rest of your career. The <a href="ops.html">last page</a> has the details.</p>
+
+  <h2>How I ported it to Go and Rust</h2>
+  <p>Porting is a different job from designing. The design was already proven, so the goal was to change the language and nothing else.</p>
+  <ol>
+    <li><b>Keep the file names the same.</b> <code>node.py</code>, <code>node.go</code>, <code>node.rs</code>. You can open all three side by side.</li>
+    <li><b>Keep the outside identical.</b> All three serve the same HTTP API, so one dashboard and one CLI work with any backend. I never had to rewrite the user interface.</li>
+    <li><b>Change the inside to suit the language.</b> Python uses one thread and <code>async</code>. Go uses real threads and a lock per node. Rust uses an enum for requests so the compiler checks every case is handled. Copying Python line by line into Go would have produced bad Go.</li>
+    <li><b>Make them prove they agree.</b> A script compresses a file with each version and decompresses it with the other two, then starts all three and compares the networks they build. Nine combinations, all identical. That is far stronger evidence than three separate test suites.</li>
+  </ol>
+
+  <h2>Check yourself</h2>
+  <details class="q"><summary>You are asked to "add monitoring to the payments service". What do you ask first?</summary><div><p>Whatever would change what you build. Who gets woken up, and by what? What counts as "down" for payments: errors, latency, or money not arriving? Is there an existing stack you must use? You would not ask which colour the graphs should be.</p></div></details>
+  <details class="q"><summary>Why build the compressor first, when the network is the "main" part?</summary><div><p>Because it carried the most uncertainty. Order work by risk, not by importance. If the risky part fails, you want to find out while changing the plan is still cheap.</p></div></details>
+  <details class="q"><summary>A deploy script fails one run in twenty. Someone suggests wrapping it in a retry. What do you say?</summary><div><p>Ask what is different about the failing run first. A retry is a fine answer to a problem you understand, such as a network blip. It is a poor answer to one you do not, because it hides the evidence. The dashboard click bug looked exactly like "flaky".</p></div></details>
+  <details class="q"><summary>Three test suites pass, one per language. Why did I still write the cross-check?</summary><div><p>Each suite only proves a version agrees with itself. If I had misunderstood my own format the same way three times, all three would pass. Making them read each other's output is the only test that would catch that.</p></div></details>
+
+  <div class="note me">
+    <span class="tag">One last thing</span>
+    <p>You will notice I did not arrive with the answer. I arrived with a way of finding out. The first version of nearly everything on this page was wrong somewhere. That is normal, and it stays normal however senior you get. What changes with experience is how fast you notice, and how calmly.</p>
+  </div>
+</main>
+<script src="site.js"></script>
+</body>
+</html>

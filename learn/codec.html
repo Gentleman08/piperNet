@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Middle-out · Study notes</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  .tape { font: 15px/2.1 var(--mono); word-break: break-all; background: var(--code-bg); border-radius: 8px; padding: 10px 12px; }
+  .tape span { padding: 3px 1px; border-radius: 3px; white-space: pre-wrap; }
+  .tape .m { background: color-mix(in srgb, var(--accent) 30%, transparent); border-bottom: 2px solid var(--accent); cursor: help; }
+  .tape .r { background: color-mix(in srgb, var(--pink) 30%, transparent); border-bottom: 2px solid var(--pink); cursor: help; }
+  .tape .cut { color: var(--blue); font-weight: 700; padding: 0 4px; }
+  .halves { font: 14px/1.8 var(--mono); word-break: break-all; }
+  .halves .L { color: var(--amber); } .halves .R { color: var(--blue); }
+</style>
+</head>
+<body data-page="codec">
+<main>
+  <p class="kicker">Project 2 · PiperNet · compression</p>
+  <h1>Middle-out: a compressor you can read</h1>
+  <p class="lede">In the show, "middle-out" is a joke with a whiteboard. Here it is about 300 lines of working code that shrinks real files and gets them back exactly. It also loses to zlib most of the time, and this page is honest about when and why.</p>
+
+  <div class="note me">
+    <span class="tag">Why I built this first</span>
+    <p>It was the part I was least sure I could do well inside the time. Bit-level code is unforgiving: one bit out of place and the output is garbage. So I wrote it before anything else and threw empty input, single bytes, random data and hundreds of random strings at it. Once it round-tripped all of those, I trusted it and moved on.</p>
+  </div>
+
+  <h2>Compression is two separate ideas</h2>
+  <ol>
+    <li><b>Do not repeat yourself.</b> If the text says "the network" a second time, write "copy 11 characters from 40 back" instead. This is called LZ77.</li>
+    <li><b>Give common things short names.</b> If "e" appears a thousand times and "z" twice, use 3 bits for "e" and 12 for "z". This is Huffman coding.</li>
+  </ol>
+  <p>zlib, gzip, PNG and ZIP all do exactly these two steps. Middle-out does them too, with one twist in step 1.</p>
+
+  <h2>The twist: start in the middle, and allow mirror copies</h2>
+  <p>Each block is cut in half. The right half is read forwards. The left half is read <b>backwards</b>, from the middle towards the start. Then the two are laid end to end and searched for repeats.</p>
+  <p>Reading one half backwards would normally ruin the matches between the halves, since "network" does not match "krowten". So the encoder is allowed a second kind of copy: a <b>mirrored match</b>, meaning "copy N characters from D back, <i>walking backwards</i>". That rescues the cross-half matches, and as a bonus it catches anything palindromic.</p>
+
+  <div class="lab">
+    <div class="labtitle">Watch it find the repeats</div>
+    <div class="row">
+      <button class="btn" data-preset="the network is the network and the network is the computer">Repeated words</button>
+      <button class="btn" data-preset="step on no pets. was it a car or a cat i saw? step on no pets.">Palindromes</button>
+      <button class="btn" data-preset="ACGTTGCAACGTACGTTGCATGCATGCAACGTTGCAACGTACGT">DNA-like</button>
+      <button class="btn" data-preset="q8Zr!2mXv#Lp0wKe7$Tn">No repeats</button>
+    </div>
+    <textarea id="text" rows="2" aria-label="Text to compress">the network is the network and the network is the computer</textarea>
+    <div class="row"><label><input type="checkbox" id="mirror" checked> Allow mirrored matches</label></div>
+    <p class="hint" style="margin-bottom:4px">1. Cut in the middle. <span style="color:var(--amber)">Left half</span>, <span style="color:var(--blue)">right half</span>:</p>
+    <div class="halves" id="halves"></div>
+    <p class="hint" style="margin:10px 0 4px">2. Right half forwards, then left half backwards. Hover a coloured run to see where it copies from. <span class="chip ok">ordinary copy</span> <span class="chip pink">mirrored copy</span></p>
+    <div class="tape" id="tape"></div>
+    <div class="out" id="stats" style="margin-top:10px"></div>
+  </div>
+  <p>Try the palindrome preset and untick "Allow mirrored matches". The number of copied characters drops sharply. That is the one place this codec has a real edge.</p>
+
+  <h3>The matching loop</h3>
+  <p>For speed, the encoder does not scan backwards through everything. It keeps a lookup table from every 3-character sequence to the positions where it has been seen, so finding candidates is one table lookup.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/middleout.py (the mirrored half)" data-why="<code>t[j - l] == t[i + l]</code> is the whole trick: the source index walks <i>down</i> while the destination walks up. The ordinary match two lines earlier has <code>t[j + l]</code>.">
+      cands = mir.get(key)
+      if cands and best < room:
+          for j in cands[: -depth - 1 : -1]:      # most recent first
+              lim = min(room, j + 1)
+              l = 3
+              while l < lim and t[j - l] == t[i + l]:
+                  l += 1
+              if l > best:
+                  best, bdist, bmir = l, i - j, 1
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/middleout.go" data-why="Go's version walks a 'hash chain': <code>mir.first(key)</code> is the latest position, and <code>mir.prev[j]</code> links to the one before. Same idea as Python's list, with no memory allocated per step.">
+      for j, tries := mir.first(key), 0; j >= 0 && tries < matchDepth; j, tries = mir.prev[j], tries+1 {
+          lim := min(room, int(j)+1)
+          l := 3
+          for l < lim && t[int(j)-l] == t[i+l] {
+              l++
+          }
+          if l > best {
+              best, bestDist, bestMir = l, i-int(j), true
+          }
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/middleout.rs" data-why="<code>(3..lim).take_while(...).count()</code> says 'count how many positions keep matching'. No index variable to get wrong. This style is common in Rust and compiles to the same machine code as the loop.">
+      for j in mir.candidates(key) {
+          let lim = room.min(j + 1);
+          let l = 3 + (3..lim).take_while(|&l| t[j - l] == t[i + l]).count();
+          if l > best {
+              (best, best_dist, best_mir) = (l, i - j, true);
+          }
+      }
+    </script>
+  </div>
+
+  <h2>Short names for common things</h2>
+  <p>After matching, the block is a stream of symbols: plain characters, copy lengths, and an end marker. Huffman coding builds a code where frequent symbols get few bits. The table below is built live from whatever is in the box above.</p>
+  <div class="lab">
+    <div class="labtitle">Huffman codes for your text</div>
+    <div class="scroll"><table><thead><tr><th>Character</th><th>Count</th><th>Code</th><th>Bits each</th></tr></thead><tbody id="huff"></tbody></table></div>
+    <div class="out" id="huff-sum"></div>
+  </div>
+  <p>The method is short enough to state in full: put every symbol in a pile with its count. Repeatedly take the two rarest, join them under a new parent whose count is their sum, and put the parent back. When one item is left, it is the root of a tree, and each symbol's code is the path to it. Rare symbols get merged early, so they end up deep, with long codes.</p>
+  <p>The decoder needs the same codes. Sending the whole tree would be wasteful, so the encoder sends only <i>how long</i> each symbol's code is, and both sides rebuild identical codes from the lengths by a fixed rule ("canonical" Huffman). That rule being exact is why a file compressed by the Python version opens in the Go and Rust versions.</p>
+
+  <h2>Is it any good? The Weissman score</h2>
+  <p>A compressor is judged on two things: how small, and how fast. The Weissman score (invented for the show, by a real Stanford professor) folds both into one number against a reference, here zlib:</p>
+  <script type="text/plain" class="code">
+    W = (your ratio / zlib's ratio)  ×  (log of zlib's time / log of your time)
+
+    above 1.0  →  you beat zlib        below 1.0  →  zlib wins
+  </script>
+  <div class="lab">
+    <div class="labtitle">Weissman calculator</div>
+    <p class="hint">Preloaded with the real Python result on English-like text. Drag the sliders.</p>
+    <div class="row"><label style="width:170px">Your ratio <b id="wr-v"></b></label><input type="range" id="wr" min="1" max="8" step="0.01" value="3.51"></div>
+    <div class="row"><label style="width:170px">Your time <b id="wt-v"></b></label><input type="range" id="wt" min="0.5" max="100" step="0.1" value="56.6"></div>
+    <div class="row"><label style="width:170px">zlib ratio <b id="zr-v"></b></label><input type="range" id="zr" min="1" max="8" step="0.01" value="4.17"></div>
+    <div class="row"><label style="width:170px">zlib time <b id="zt-v"></b></label><input type="range" id="zt" min="0.5" max="100" step="0.1" value="2.7"></div>
+    <div class="big" id="w"></div>
+  </div>
+
+  <h3>What I measured on this machine</h3>
+  <p>64 KB samples, compress time only.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Sample</th><th>Language</th><th>Middle-out ratio</th><th>zlib ratio</th><th>Middle-out time</th><th>Weissman</th></tr></thead>
+    <tbody>
+      <tr><td rowspan="3">English-like text</td><td>Python</td><td>3.51×</td><td>4.17×</td><td>56.6 ms</td><td>0.61</td></tr>
+      <tr><td>Go</td><td>3.53×</td><td>4.23×</td><td>4.5 ms</td><td>0.88</td></tr>
+      <tr><td>Rust</td><td>3.51×</td><td>4.15×</td><td>4.3 ms</td><td>0.80</td></tr>
+      <tr><td rowspan="2">Reverse repeats ("DNA")</td><td>Go</td><td>4.71×</td><td>3.33×</td><td>3.1 ms</td><td><b>1.66</b></td></tr>
+      <tr><td>Rust</td><td>4.81×</td><td>3.37×</td><td>2.5 ms</td><td><b>1.57</b></td></tr>
+    </tbody>
+  </table></div>
+  <p>Three honest readings of that table:</p>
+  <ul>
+    <li><b>On ordinary text, zlib wins.</b> It gets a better ratio because it looks ahead before committing to a match; this codec grabs the first good one ("greedy").</li>
+    <li><b>On data with reverse repeats, middle-out wins clearly,</b> because zlib has no mirrored copy at all.</li>
+    <li><b>The same algorithm is about 13 times faster in Go or Rust than in Python.</b> Not because Python is "bad": this is a tight loop over single bytes, the exact kind of work an interpreter is slowest at. For glue code and network calls you would never notice the difference.</li>
+  </ul>
+  <p>The samples differ slightly between languages because each generates its own test data, so compare within a row, not across rows.</p>
+  <div class="note ops">
+    <span class="tag">For your day job</span>
+    <p>"Which is faster?" has no answer without "on what data, measured how?". When someone shows you a benchmark, ask what the input was. A codec, a database or a load balancer can each be made to look brilliant or terrible by choosing the workload.</p>
+  </div>
+
+  <h2>Try it on a real file</h2>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="in H:\Projects\pipernet">
+      python -m pipernet compress README.md        # writes README.md.mo
+      python -m pipernet decompress README.md.mo -o copy.md
+      python -m pipernet bench README.md
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="in H:\Projects\pipernet">
+      go run ./go compress README.md
+      go run ./go decompress README.md.mo -o copy.md
+      go run ./go bench README.md
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="in H:\Projects\pipernet\rust">
+      cargo run --release -- compress ../README.md
+      cargo run --release -- decompress ../README.md.mo -o copy.md
+      cargo run --release -- bench ../README.md
+    </script>
+  </div>
+  <p>Compress with one language and decompress with another. It works in all nine combinations; <code>tools/crosscheck.py</code> proves it every time it runs.</p>
+
+  <h2>Check yourself</h2>
+  <details class="q"><summary>Why does the "No repeats" preset not shrink?</summary><div><p>Compression works by finding patterns. No patterns, nothing to exploit. The real codec notices when its output would be larger than the input and stores the block untouched with a one-byte flag, so the worst case costs only a few bytes of overhead.</p></div></details>
+  <details class="q"><summary>The decoder gets a corrupted file. What must it never do?</summary><div><p>Crash, hang, or read memory it should not. The tests flip 200 random bits in a compressed file and require that every attempt either decodes or returns a clean "corrupt data" error. All three languages stop an out-of-range read instead of handing back whatever is in memory (C would not), but a stop is still a crash. So the decoder checks every distance and length itself and returns an error.</p></div></details>
+  <details class="q"><summary>Why must compression happen before encryption in the storage pipeline?</summary><div><p>Encrypted data is designed to look random, and random data has no patterns left to find. Compress first.</p></div></details>
+</main>
+<script src="site.js"></script>
+<script>
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const vis = s => esc(s).replace(/ /g, '␣');
+function tokenize(text, allowMirror) {
+  const chars = [...text], mid = chars.length >> 1;
+  const t = chars.slice(mid).concat(chars.slice(0, mid).reverse()), n = t.length, tokens = [];
+  for (let i = 0; i < n;) {
+    let best = 0, dist = 0, mirrored = false;
+    for (let j = i - 1; j >= 0; j--) {
+      let l = 0; while (i + l < n && t[j + l] === t[i + l]) l++;          // ordinary: source walks forward
+      if (l > best) { best = l; dist = i - j; mirrored = false; }
+      if (allowMirror) { l = 0; while (i + l < n && j - l >= 0 && t[j - l] === t[i + l]) l++;  // mirrored: source walks backward
+        if (l > best) { best = l; dist = i - j; mirrored = true; } }
+    }
+    if (best >= 3) { tokens.push({ text: t.slice(i, i + best).join(''), len: best, dist, mirrored }); i += best; }
+    else { tokens.push({ text: t[i] }); i++; }
+  }
+  return { tokens, mid, split: n - mid, chars };
+}
+function huffman(text) {
+  const count = {}; for (const ch of text) count[ch] = (count[ch] || 0) + 1;
+  let pile = Object.entries(count).map(([ch, c]) => ({ c, chars: [ch] }));
+  const code = Object.fromEntries(pile.map(p => [p.chars[0], '']));
+  if (pile.length === 1) code[pile[0].chars[0]] = '0';
+  while (pile.length > 1) {
+    pile.sort((a, b) => a.c - b.c || (a.chars[0] < b.chars[0] ? -1 : 1));
+    const [a, b] = pile.splice(0, 2);
+    a.chars.forEach(ch => code[ch] = '0' + code[ch]); b.chars.forEach(ch => code[ch] = '1' + code[ch]);
+    pile.push({ c: a.c + b.c, chars: a.chars.concat(b.chars) });
+  }
+  return { count, code };
+}
+function run() {
+  const text = document.getElementById('text').value, allow = document.getElementById('mirror').checked;
+  const { tokens, mid, split, chars } = tokenize(text, allow);
+  document.getElementById('halves').innerHTML = `<span class="L">${vis(chars.slice(0, mid).join(''))}</span><span class="R">${vis(chars.slice(mid).join(''))}</span>`;
+  let pos = 0, html = '';
+  tokens.forEach(tk => {
+    const len = [...tk.text].length;
+    if (pos < split && pos + len > split) { /* a token may straddle the join; show the marker before it */ }
+    if (pos === split || (pos < split && pos + len > split)) html += '<span class="cut">⟲</span>';
+    html += tk.len ? `<span class="${tk.mirrored ? 'r' : 'm'}" title="${tk.mirrored ? 'mirrored copy' : 'copy'}: ${tk.len} characters from ${tk.dist} back${tk.mirrored ? ', walking backwards' : ''}">${vis(tk.text)}</span>` : `<span>${vis(tk.text)}</span>`;
+    pos += len;
+  });
+  document.getElementById('tape').innerHTML = html || '<span style="color:var(--muted)">type something above</span>';
+  const lits = tokens.filter(t => !t.len).length, copies = tokens.filter(t => t.len && !t.mirrored), mirrors = tokens.filter(t => t.mirrored);
+  const copied = copies.concat(mirrors).reduce((a, t) => a + t.len, 0);
+  document.getElementById('stats').textContent = chars.length
+    ? `${chars.length} characters became ${tokens.length} symbols: ${lits} plain, ${copies.length} ordinary cop${copies.length === 1 ? 'y' : 'ies'}, ${mirrors.length} mirrored.\n${copied} of ${chars.length} characters (${Math.round(100 * copied / chars.length)}%) did not need to be written out again.\n⟲ marks where the encoder turns round and starts reading the left half backwards.`
+    : '';
+  const { count, code } = huffman(text), rows = Object.keys(count).sort((a, b) => count[b] - count[a] || code[a].length - code[b].length);
+  document.getElementById('huff').innerHTML = rows.slice(0, 10).map(ch => `<tr><td><code>${vis(ch)}</code></td><td>${count[ch]}</td><td><code>${code[ch]}</code></td><td>${code[ch].length}</td></tr>`).join('') + (rows.length > 10 ? `<tr><td colspan="4" style="color:var(--muted)">… and ${rows.length - 10} rarer characters with longer codes</td></tr>` : '');
+  const bits = rows.reduce((a, ch) => a + count[ch] * code[ch].length, 0);
+  document.getElementById('huff-sum').textContent = chars.length ? `Fixed 8 bits per character: ${chars.length * 8} bits.\nWith these codes: ${bits} bits (${(bits / chars.length).toFixed(2)} per character), before any copying is taken into account.` : '';
+}
+document.getElementById('text').oninput = document.getElementById('mirror').onchange = run;
+document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => { document.getElementById('text').value = b.dataset.preset; run(); });
+run();
+
+function weiss() {
+  const v = id => +document.getElementById(id).value, [r, t, zr, zt] = [v('wr'), v('wt'), v('zr'), v('zt')];
+  document.getElementById('wr-v').textContent = r.toFixed(2) + '×'; document.getElementById('zr-v').textContent = zr.toFixed(2) + '×';
+  document.getElementById('wt-v').textContent = t.toFixed(1) + ' ms'; document.getElementById('zt-v').textContent = zt.toFixed(1) + ' ms';
+  const w = (r / zr) * (Math.log(zt * 1000) / Math.log(t * 1000));   // times in microseconds, as in bench.py
+  document.getElementById('w').textContent = `W = ${w.toFixed(3)}  ${w >= 1 ? '— beats zlib' : '— zlib wins'}`;
+}
+['wr', 'wt', 'zr', 'zt'].forEach(id => document.getElementById(id).oninput = weiss); weiss();
+</script>
+</body>
+</html>

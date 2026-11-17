@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blockchain · Study notes</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  .chain { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; }
+  .blk { border: 2px solid var(--accent); border-radius: 10px; padding: 10px 12px; background: var(--raised); font-size: 13.5px; }
+  .blk.bad { border-color: var(--red); }
+  .blk h4 { margin: 0 0 6px; font: 600 13px var(--mono); display: flex; justify-content: space-between; }
+  .blk label { display: block; color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .blk input { width: 100%; font: 13px var(--mono); padding: 4px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--ink); }
+  .blk .h { font: 11.5px/1.4 var(--mono); word-break: break-all; }
+  .blk .h b { color: var(--accent); } .blk.bad .h.own { color: var(--red); }
+</style>
+</head>
+<body data-page="blockchain">
+<main>
+  <p class="kicker">Project 1 · simple-blockchain</p>
+  <h1>Blockchain, and your first Go and Rust</h1>
+  <p class="lede">A blockchain is a list where every item carries the fingerprint of the item before it. Change anything in the past and every fingerprint after it stops matching. That is the whole trick.</p>
+
+  <div class="note">
+    <span class="tag">You already have deeper notes on this</span>
+    <p>Your project has its own pages in <code>simple-blockchain/docs/</code> with a full playground. This page does not repeat them. It gives you the idea in one screen, then uses this small program as a gentle first look at Go and Rust before the much larger PiperNet.</p>
+  </div>
+
+  <h2>The idea, hands on</h2>
+  <p>Three blocks. Each block's hash is computed from its own contents <i>plus the previous block's hash</i>. Edit an amount in block 1 and watch what breaks.</p>
+  <div class="lab">
+    <div class="labtitle">Tamper with history</div>
+    <p class="hint">A red border means the block's stored hash no longer matches its contents, or it no longer points at the block before it. Mining needs the hash to start with <code>00</code>.</p>
+    <div class="chain" id="chain"></div>
+    <div class="row">
+      <button class="btn" id="reset">Reset</button>
+      <span id="verdict"></span>
+    </div>
+    <div class="out" id="explain" style="white-space:normal;font-family:inherit;font-size:14.5px"></div>
+  </div>
+  <div class="note ops">
+    <span class="tag">You use this every day</span>
+    <p>A Docker image tag like <code>nginx@sha256:9f2c…</code> is the same idea: the name <i>is</i> the fingerprint of the content, so nobody can swap the content without changing the name. Git commits work the same way, and each commit includes its parent's hash, which makes Git history a chain exactly like this one.</p>
+  </div>
+
+  <h2>The same block in three languages</h2>
+  <p>Here is the function that fingerprints a block. All three build the same string and hash it, so all three get the same answer. I checked: the genesis block's hash is <code>4cdce919…</code> in every version.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="JavaScript" data-file="src/block.js" data-why="<b>JavaScript</b> glues numbers and strings together with <code>+</code> and converts for you. Convenient, and the reason bugs like <code>1 + '1' === '11'</code> exist.">
+      calculateHash() {
+        const data =
+          this.index +
+          this.previousHash +
+          this.timestamp +
+          JSON.stringify(this.transactions) +
+          this.nonce;
+
+        return crypto.createHash('sha256').update(data).digest('hex');
+      }
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/blockchain.go" data-why="<b>Go</b> will not add a number to a string. You say exactly how to format each piece: <code>%d</code> for integers, <code>%s</code> for strings. <code>(b *Block)</code> before the name makes this a method on Block.">
+      func (b *Block) CalculateHash() string {
+          data := fmt.Sprintf("%d%s%d%s%d",
+              b.Index, b.PreviousHash, b.Timestamp,
+              transactionsJSON(b.Transactions), b.Nonce)
+          sum := sha256.Sum256([]byte(data))
+          return hex.EncodeToString(sum[:])
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/blockchain.rs" data-why="<b>Rust</b> reads much like Go here. <code>&amp;self</code> means 'borrow this block to look at it, without taking it or changing it'. The last line has no semicolon: that makes it the return value.">
+      pub fn calculate_hash(&self) -> String {
+          let data = format!(
+              "{}{}{}{}{}",
+              self.index, self.previous_hash, self.timestamp,
+              transactions_json(&self.transactions), self.nonce
+          );
+          hex::encode(Sha256::digest(data))
+      }
+    </script>
+  </div>
+
+  <h2>Three things this small program teaches about the languages</h2>
+
+  <h3>1. "Might be missing" is part of the type</h3>
+  <p>A mining reward comes from nobody. JavaScript writes that as <code>null</code>, and any variable can be <code>null</code> at any time, which is why "cannot read property of null" is the most common crash in the language. Go and Rust make you say up front which values can be missing.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="JavaScript" data-file="src/transaction.js" data-why="Nothing stops you passing <code>null</code>, <code>undefined</code>, or the number 7 as an address. You find out when it runs.">
+      constructor(fromAddress, toAddress, amount) {
+        this.fromAddress = fromAddress;   // null = brand new coins
+        this.toAddress = toAddress;
+        this.amount = amount;
+      }
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/blockchain.go" data-why="A <code>string</code> in Go can never be nil. To allow 'no sender', <code>From</code> is a pointer, <code>*string</code>, which can be nil. <code>To</code> is a plain string, so it always exists.">
+      type Transaction struct {
+          From   *string `json:"fromAddress"`  // nil = brand new coins
+          To     string  `json:"toAddress"`
+          Amount float64 `json:"amount"`
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/blockchain.rs" data-why="<code>Option&lt;String&gt;</code> is either <code>Some(text)</code> or <code>None</code>. The compiler will not let you use the text without handling the <code>None</code> case first. Null-pointer crashes cannot happen.">
+      pub struct Transaction {
+          pub from: Option<String>,   // None = brand new coins
+          pub to: String,
+          pub amount: f64,
+      }
+    </script>
+  </div>
+  <p>This removed a test. The JavaScript suite checks that the amount <code>'10'</code> (a string) is rejected. In Go and Rust that test cannot be written: the program will not compile if you pass a string where a number goes.</p>
+
+  <h3>2. Errors: thrown, returned, or enforced</h3>
+  <div class="langs">
+    <script type="text/plain" data-lang="JavaScript" data-file="src/blockchain.js" data-why="<code>throw</code> jumps out of the function. Nothing in the function's signature warns the caller. Forget the <code>try/catch</code> and the program dies.">
+      if (this.getBalance(fromAddress) - alreadyPending < amount) {
+        throw new Error(`${fromAddress} does not have enough coins`);
+      }
+      this.pendingTransactions.push(transaction);
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/blockchain.go" data-why="The function returns an <code>error</code>. <code>nil</code> means it worked. The caller writes <code>if err != nil</code> after nearly every call. Repetitive, but you can always see where things can fail.">
+      func (c *Blockchain) AddTransaction(tx Transaction) error {
+          // ...
+          if c.Balance(*tx.From)-alreadyPending < tx.Amount {
+              return fmt.Errorf("%s does not have enough coins", *tx.From)
+          }
+          c.Pending = append(c.Pending, tx)
+          return nil
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/blockchain.rs" data-why="<code>Result&lt;(), String&gt;</code> is either <code>Ok(())</code> or <code>Err(message)</code>. Like Go, failure is a normal return value. Unlike Go, the compiler warns you if you ignore it.">
+      pub fn add_transaction(&mut self, tx: Transaction) -> Result<(), String> {
+          // ...
+          if self.balance(&from) - already_pending < tx.amount {
+              return Err(format!("{from} does not have enough coins"));
+          }
+          self.pending.push(tx);
+          Ok(())
+      }
+    </script>
+  </div>
+
+  <h3>3. The same hash is harder than it looks</h3>
+  <p>Getting identical hashes meant building a byte-for-byte identical string, and each language's JSON writer had its own opinion.</p>
+  <ul>
+    <li><b>Go</b> rewrites <code>&lt;</code>, <code>&gt;</code> and <code>&amp;</code> as <code>\u003c</code> and friends, to be safe inside HTML. An address containing <code>&lt;</code> would have hashed differently. I had to switch that off.</li>
+    <li><b>Go</b> prints an empty list that was never created as <code>null</code>, where JavaScript prints <code>[]</code>. The genesis block has no transactions, so its hash would have been wrong from block zero.</li>
+    <li><b>Rust</b>'s JSON library prints the number 50 as <code>50.0</code>. JavaScript prints <code>50</code>. I wrote the few lines of JSON by hand to match.</li>
+  </ul>
+  <div class="note ops">
+    <span class="tag">Why a DevOps engineer should care</span>
+    <p>This is the same class of bug as "the checksum differs between the build machine and production". Two systems that must agree on a hash must agree on every byte going in: key order, whitespace, number format, line endings. When a signature or digest fails to verify, look at serialisation before you suspect the crypto.</p>
+  </div>
+
+  <h2>Run all three</h2>
+  <div class="langs">
+    <script type="text/plain" data-lang="JavaScript" data-file="in H:\Projects\simple-blockchain">
+      npm start        # the guided demo
+      npm test         # 10 tests
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="in H:\Projects\simple-blockchain\go">
+      go run .         # the guided demo
+      go test          # includes a check against the JavaScript hashes
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="in H:\Projects\simple-blockchain\rust">
+      cargo run --release     # the guided demo
+      cargo test              # includes a check against the JavaScript hashes
+    </script>
+  </div>
+  <p>Run the demo at difficulty 4 in each and compare the "Mining took" line. On this machine Go and Rust each took a millisecond or two.</p>
+
+  <h2>Check yourself</h2>
+  <details class="q"><summary>A hacker edits block 1 and re-mines it so its hash is valid again. Why is the chain still broken?</summary><div><p>Block 2 stored block 1's <i>old</i> hash as its "previous hash". Re-mining block 1 gave it a new hash, so block 2 now points at something that no longer exists. The hacker would have to re-mine every later block too, faster than everyone else is adding new ones. Try it in the lab above: edit block 1, then press its Mine button.</p></div></details>
+  <details class="q"><summary>Why does the Go version use <code>*string</code> for the sender and plain <code>string</code> for the receiver?</summary><div><p>Only the sender can be absent (a mining reward has none). A pointer can be nil; a plain string cannot. The type tells the reader which field is optional.</p></div></details>
+  <details class="q"><summary>Balances are never stored. How does <code>getBalance</code> know what Alice has?</summary><div><p>It replays every transaction in every block and adds up what came in and went out. The chain is a log of events, and the balance is computed from the log. You may know this pattern as event sourcing, or as how a database rebuilds its state from a write-ahead log.</p></div></details>
+</main>
+<script src="site.js"></script>
+<script>
+// A small synchronous SHA-256, so the lab works from a file:// page.
+function sha256(text) {
+  const K = [], H = [];
+  const frac = x => ((x - Math.floor(x)) * 4294967296) | 0;
+  for (let n = 2, found = 0; found < 64; n++) {
+    let prime = true;
+    for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }
+    if (prime) { if (found < 8) H[found] = frac(Math.sqrt(n)); K[found++] = frac(Math.cbrt(n)); }
+  }
+  const bytes = [...new TextEncoder().encode(text)], bits = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  for (let i = 7; i >= 0; i--) bytes.push(i > 3 ? 0 : (bits >>> (i * 8)) & 255);
+  const rot = (x, n) => (x >>> n) | (x << (32 - n));
+  const h = H.slice();
+  for (let off = 0; off < bytes.length; off += 64) {
+    const w = [];
+    for (let i = 0; i < 64; i++) {
+      if (i < 16) w[i] = (bytes[off + i * 4] << 24) | (bytes[off + i * 4 + 1] << 16) | (bytes[off + i * 4 + 2] << 8) | bytes[off + i * 4 + 3];
+      else { const a = w[i - 15], b = w[i - 2]; w[i] = (w[i - 16] + (rot(a, 7) ^ rot(a, 18) ^ (a >>> 3)) + w[i - 7] + (rot(b, 17) ^ rot(b, 19) ^ (b >>> 10))) | 0; }
+    }
+    let [a, b, c, d, e, f, g, hh] = h;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (hh + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+      const t2 = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    [a, b, c, d, e, f, g, hh].forEach((v, i) => h[i] = (h[i] + v) | 0);
+  }
+  return h.map(v => (v >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+// The exact formula from src/block.js, so these are real hashes.
+const hashOf = b => sha256(b.index + b.previousHash + b.timestamp + JSON.stringify(b.transactions) + b.nonce);
+const DIFF = 2, GENESIS = 1767225600000;
+function mine(b) { b.nonce = 0; b.hash = hashOf(b); while (!b.hash.startsWith('0'.repeat(DIFF))) { b.nonce++; b.hash = hashOf(b); } }
+let chain;
+function fresh() {
+  const g = { index: 0, timestamp: GENESIS, transactions: [], previousHash: '0', nonce: 0 }; g.hash = hashOf(g);
+  const b1 = { index: 1, timestamp: GENESIS + 1000, transactions: [{ fromAddress: null, toAddress: 'alice', amount: 50 }], previousHash: g.hash, nonce: 0 }; mine(b1);
+  const b2 = { index: 2, timestamp: GENESIS + 2000, transactions: [{ fromAddress: 'alice', toAddress: 'bob', amount: 20 }, { fromAddress: null, toAddress: 'bob', amount: 50 }], previousHash: b1.hash, nonce: 0 }; mine(b2);
+  chain = [g, b1, b2];
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function render(keepFocus) {
+  const problems = [];
+  const html = chain.map((b, i) => {
+    const stale = b.hash !== hashOf(b), unlinked = i > 0 && b.previousHash !== chain[i - 1].hash, weak = i > 0 && !b.hash.startsWith('0'.repeat(DIFF));
+    if (stale) problems.push(`Block ${i}: its contents changed, so its stored hash is now a lie.`);
+    else if (unlinked) problems.push(`Block ${i}: it points at a "previous hash" that block ${i - 1} no longer has.`);
+    else if (weak) problems.push(`Block ${i}: its hash does not start with ${'0'.repeat(DIFF)}, so no work was done.`);
+    const tx = b.transactions[0];
+    return `<div class="blk ${stale || unlinked || weak ? 'bad' : ''}">
+      <h4><span>Block ${i}${i === 0 ? ' (genesis)' : ''}</span><span>nonce ${b.nonce}</span></h4>
+      ${tx ? `<label>${esc(tx.fromAddress || 'reward')} → ${esc(tx.toAddress)}, amount</label><input data-i="${i}" type="number" value="${esc(tx.amount)}">` : '<label>no transactions</label>'}
+      <label>previous hash</label><div class="h">${b.previousHash.slice(0, 20)}…</div>
+      <label>stored hash</label><div class="h own"><b>${b.hash.slice(0, DIFF)}</b>${b.hash.slice(DIFF, 20)}…</div>
+      ${i > 0 ? `<div class="row" style="margin-bottom:0"><button class="btn" data-mine="${i}">Mine this block</button>${unlinked && !stale ? `<button class="btn" data-link="${i}">Re-link</button>` : ''}</div>` : ''}
+    </div>`;
+  }).join('');
+  if (!keepFocus) document.getElementById('chain').innerHTML = html;
+  else { // update everything except the input being typed in
+    const tmp = document.createElement('div'); tmp.innerHTML = html;
+    [...document.getElementById('chain').children].forEach((el, i) => { if (!el.contains(document.activeElement)) el.replaceWith(tmp.children[i].cloneNode(true)); else el.className = tmp.children[i].className; });
+  }
+  document.getElementById('verdict').innerHTML = problems.length ? '<span class="chip bad">chain is INVALID</span>' : '<span class="chip ok">chain is valid</span>';
+  document.getElementById('explain').innerHTML = problems.length
+    ? problems.map(esc).join('<br>') + '<br><br>To forge history you must re-mine the edited block, then re-link and re-mine <i>every</i> block after it. Try it: Mine, then Re-link the next one, then Mine that.'
+    : `Every block's hash matches its contents and points at the one before. The genesis hash, <code>${chain[0].hash.slice(0, 8)}…</code>, is the same value the JavaScript, Go and Rust programs print.`;
+}
+document.getElementById('chain').addEventListener('input', e => {
+  const i = e.target.dataset.i; if (i === undefined) return;
+  chain[i].transactions[0].amount = Number(e.target.value); render(true);
+});
+document.getElementById('chain').addEventListener('click', e => {
+  if (e.target.dataset.mine) { mine(chain[e.target.dataset.mine]); render(); }
+  if (e.target.dataset.link) { const i = +e.target.dataset.link; chain[i].previousHash = chain[i - 1].hash; render(); }
+});
+document.getElementById('reset').onclick = () => { fresh(); render(); };
+fresh(); render();
+</script>
+</body>
+</html>

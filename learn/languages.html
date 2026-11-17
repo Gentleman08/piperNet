@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python · Go · Rust · Study notes</title>
+<link rel="stylesheet" href="site.css">
+</head>
+<body data-page="languages">
+<main>
+  <p class="kicker">One design, three languages</p>
+  <h1>Python, Go and Rust, side by side</h1>
+  <p class="lede">PiperNet exists three times with the same file names, the same behaviour and the same HTTP API. That makes it a good place to see what actually differs between these languages, using code you already understand.</p>
+
+  <div class="note me">
+    <span class="tag">How to use this page</span>
+    <p>Do not try to learn Go and Rust from here in one sitting. Pick <b>one</b>. Read each section in Python first, since that is the version with the least ceremony, then switch the tab and ask "what did this language make me say out loud that Python let me skip?" That question is the whole lesson.</p>
+    <p>If you want my suggestion for a DevOps path: Go next. Docker, Kubernetes, Terraform and Prometheus are all written in it, so reading Go pays off at work almost immediately. Come to Rust after, when Go's locks have bitten you once and you want to see how a compiler can prevent that.</p>
+  </div>
+
+  <h2>The one-table summary</h2>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Python</th><th>Go</th><th>Rust</th></tr></thead>
+    <tbody>
+      <tr><td><b>Types checked</b></td><td>When the line runs</td><td>Before it runs</td><td>Before it runs, strictly</td></tr>
+      <tr><td><b>Doing many things at once</b></td><td>One thread taking turns (<code>async</code>)</td><td>Many cheap threads (goroutines)</td><td>Many tasks on a thread pool (<code>async</code>)</td></tr>
+      <tr><td><b>Shared data</b></td><td>Safe by accident: one thread</td><td>You add locks; you can forget</td><td>Compiler refuses unlocked sharing</td></tr>
+      <tr><td><b>When something fails</b></td><td>Exception jumps out</td><td>Returns an <code>error</code> value</td><td>Returns a <code>Result</code>; must be handled</td></tr>
+      <tr><td><b>Memory</b></td><td>Garbage collector</td><td>Garbage collector</td><td>Freed at a point the compiler works out</td></tr>
+      <tr><td><b>What you ship</b></td><td>Source + an interpreter + packages</td><td>One file</td><td>One file</td></tr>
+      <tr><td><b>Lines for PiperNet, with tests</b></td><td>about 2,600</td><td>about 4,100</td><td>about 3,400</td></tr>
+      <tr><td><b>Compressing 64 KB</b></td><td>57 ms</td><td>4.5 ms</td><td>4.3 ms</td></tr>
+      <tr><td><b>First compile</b></td><td>none</td><td>a few seconds</td><td>about a minute</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>1. A request to another node</h2>
+  <p>Nodes send each other nine kinds of request: ping, find a node, store a block and so on. How each language represents "one of nine kinds of thing" says a lot about it.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/node.py" data-why="The method name is a string; the handler is found by gluing <code>'rpc_'</code> onto it. Short and flexible. If you mistype a name, or forget to write a handler, you find out when that request first arrives.">
+      def handle(self, sender, method, p):
+          self.table.add(sender)
+          return getattr(self, "rpc_" + method)(sender, **p)
+
+      def rpc_ping(self, sender):
+          return {"ok": True}
+
+      def rpc_has(self, sender, key):
+          rec = self.records.get(key)
+          return {"has": key in self.blocks, "seq": rec["seq"] if rec else -1}
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/network.go, go/node.go" data-why="One struct holds every field any request might need, and a <code>switch</code> picks the handler. Plain and easy to follow. A mistyped method name falls through to the default case at run time.">
+      type Request struct {
+          Method    string // ping, find_node, find_value, has, store, ...
+          Target    ID
+          Key       ID
+          Value     []byte
+          // ...
+      }
+
+      switch req.Method {
+      case "ping":
+          return Response{OK: true}
+      case "has":
+          res := Response{Seq: -1}
+          _, res.Has = n.blocks[req.Key]
+          return res
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/network.rs, rust/src/node.rs" data-why="An <code>enum</code> where each variant carries exactly its own data. <code>match</code> must cover every variant or the program will not compile. Add a tenth request type and the compiler lists every place that needs updating.">
+      pub enum Request {
+          Ping,
+          FindNode { target: Id },
+          Has { key: Id },
+          Store { key: Id, value: Blob },
+          // ...
+      }
+
+      match req {
+          Request::Ping => Reply { ok: true, ..Default::default() },
+          Request::Has { key } => Reply {
+              has: st.blocks.contains_key(&key),
+              seq: st.records.get(&key).map_or(-1, |r| r.seq),
+              ..Default::default()
+          },
+          // every other variant must appear here too
+      }
+    </script>
+  </div>
+
+  <h2>2. Doing several things at once</h2>
+  <p>A lookup asks three nodes at the same moment and waits for all three. This is where the three languages differ most underneath, even though the code looks similar.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/node.py" data-why="<b>One thread.</b> <code>await</code> means 'I am waiting; let someone else run'. Only one piece of Python runs at any instant, so two nodes can never modify the same data at the same time. Simple and safe, and it cannot use more than one CPU core.">
+      results = await asyncio.gather(
+          *(self._query(c, target, want) for c in todo)
+      )
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/node.go" data-why="<b>Real parallel threads.</b> Each <code>go func()</code> may run on a different CPU core at the same instant. That is why the Go version needs a lock around every node's data, and the Python version does not.">
+      var wg sync.WaitGroup
+      for i, c := range todo {
+          wg.Add(1)
+          go func() {
+              defer wg.Done()
+              if res, err := n.call(c, req); err == nil {
+                  results[i] = &res
+              }
+          }()
+      }
+      wg.Wait()
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/node.rs" data-why="<b>Tasks on a pool of threads.</b> Looks like Python, runs in parallel like Go. The price is paid at compile time: Rust checks that nothing shared between tasks can be touched without a lock.">
+      let replies = join_all(
+          todo.iter().map(|c| self.call(c, req.clone()))
+      ).await;
+    </script>
+  </div>
+
+  <h2>3. Protecting shared data</h2>
+  <p>This is the section I most want you to read slowly. Twenty-four nodes all handle requests at once, and each has a routing table and a block store that must not be changed by two things simultaneously.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/node.py" data-why="No lock anywhere. It is correct only because asyncio runs one thing at a time and this function contains no <code>await</code>. If someone later adds an <code>await</code> in the middle, it can break, and nothing will warn them.">
+      def rpc_store(self, sender, key, value):
+          if hkey(value) != key:
+              return {"ok": False}
+          self.blocks[key] = value
+          return {"ok": True}
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/node.go" data-why="You take the lock yourself and <code>defer</code> the unlock. Forget these two lines in one function and the program still compiles, still passes most tests, and corrupts data once a month in production. Go has a race detector (<code>go test -race</code>) because this mistake is so easy to make.">
+      type Node struct {
+          mu     sync.Mutex // guards everything below
+          blocks map[ID][]byte
+          // ...
+      }
+
+      func (n *Node) handle(sender Contact, req Request) Response {
+          n.mu.Lock()
+          defer n.mu.Unlock()
+          // ... now it is safe to touch n.blocks
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/node.rs" data-why="The data lives <i>inside</i> the mutex. The only way to reach <code>blocks</code> is through the guard that <code>lock()</code> returns. There is no way to write the Go bug: code that forgets to lock does not compile.">
+      pub struct Node {
+          pub state: Mutex<State>,   // the lock owns the data
+          // ...
+      }
+
+      pub fn handle(&self, sender: &Contact, req: Request) -> Reply {
+          let mut st = self.state.lock().unwrap();
+          // `st` is the only door to the data; it unlocks when it goes out of scope
+          st.blocks.insert(key, value);
+      }
+    </script>
+  </div>
+  <div class="note warn">
+    <span class="tag">The rule all three versions follow</span>
+    <p><b>Never hold a node's lock while waiting on the network.</b> If node A locks itself and calls B, while B has locked itself and is calling A, both wait for ever. That is a deadlock. So every function copies what it needs under the lock, releases it, and only then makes a network call. You will find this comment at the top of <code>node.go</code> and <code>node.rs</code>.</p>
+    <p>A caveat about my own work: I could not run Go's race detector on this machine, because it needs a 64-bit C compiler that is not installed. The Go tests pass, but that particular check has not been done. It is listed on the last page as something for you to try.</p>
+  </div>
+
+  <h2>4. When something goes wrong</h2>
+  <p>Fetching a file can fail four ways: bad link, block not found, wrong key, corrupt data. Watch how visible those failures are in each version.</p>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="pipernet/files.py" data-why="Reads cleanly because the failures are invisible. <code>get_block</code> might raise <code>NotFound</code>; <code>decrypt_block</code> might raise <code>CryptoError</code>. You have to read those functions, or the docs, to know.">
+      async def _get(node, secret, key, sem):
+          async with sem:
+              blob = await node.get_block(key)
+              return await asyncio.to_thread(
+                  middleout.decompress, crypto.decrypt_block(secret, blob))
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="go/files.go" data-why="Every call that can fail returns an <code>error</code>, and you check it on the spot. A third of the lines are error handling. In exchange, you can see every failure point without leaving the function.">
+      func getPiece(node *Node, secret []byte, key ID) ([]byte, error) {
+          blob, err := node.getBlock(key)
+          if err != nil {
+              return nil, err
+          }
+          packed, err := decryptBlock(secret, blob)
+          if err != nil {
+              return nil, fmt.Errorf("%w: block failed authentication", ErrCrypto)
+          }
+          return Decompress(packed)
+      }
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="rust/src/files.rs" data-why="The <code>?</code> after each call means 'if this failed, return the error now'. As short as Python, as explicit as Go: every <code>?</code> marks a spot that can fail, and the return type <code>Result</code> says so in the signature.">
+      async fn get_piece(node: &Node, secret: &[u8; 32], key: Id) -> Result<Vec<u8>> {
+          let blob = node.get_block(key).await?;
+          Ok(middleout::decompress(&crypto::decrypt_block(secret, &blob)?)?)
+      }
+    </script>
+  </div>
+  <p>All three then turn the error into an HTTP status the same way: not found is 404, forbidden is 403, a bad link is 400, and a failed integrity check is 422.</p>
+
+  <h2>5. What "it compiled" tells you</h2>
+  <p>Here is how each port actually went, which is the fairest comparison I can offer.</p>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>First attempt</th><th>What went wrong</th></tr></thead>
+    <tbody>
+      <tr><td><b>Python</b></td><td>22 tests passed on the first run</td><td>Three bugs that only showed up when I ran the dashboard. No tool could have warned me.</td></tr>
+      <tr><td><b>Go</b></td><td>Compiled after one formatting fix; all tests passed on the first run</td><td>Nothing in the code. The dependency fetch downloaded a newer compiler unasked.</td></tr>
+      <tr><td><b>Rust</b></td><td>Two compile errors, then 11 of 15 tests failed</td><td>The compiler caught a macro mistake and a lifetime problem. One real logic bug got through: using −1 as an array index. Rust stopped at the exact line; fixing it took two minutes.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The honest conclusion is not "Rust is safest so use Rust". Rust made me spend the most time before anything ran, and then needed the least debugging after. Python was fastest to a working program and gave the least help finding mistakes. Go sat in between on both. Which trade is right depends on what a bug costs you and how long the code will live.</p>
+
+  <h2>6. Getting it onto a machine</h2>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="what the target machine needs" data-why="Easiest to start, most to carry around. This is why Python services are usually shipped as container images: the image <i>is</i> the 'interpreter plus exact package versions'.">
+      Python 3.11+
+      the `cryptography` package, built for that machine
+      the whole pipernet/ source folder
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="what the target machine needs" data-why="<code>go build</code> produces one executable with everything inside, including the dashboard HTML (see <code>assets.go</code>). Copy it and run it. This is the biggest reason infrastructure tools are written in Go.">
+      pipernet-go.exe        (about 11 MB, nothing else)
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="what the target machine needs" data-why="Also one self-contained file, with the dashboard baked in by <code>include_str!</code>. Slower to build than Go, the same convenience once built.">
+      pipernet.exe           (about 8 MB, nothing else)
+    </script>
+  </div>
+
+  <h2>Reading Go and Rust: a survival glossary</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>You see</th><th>Language</th><th>It means</th></tr></thead>
+    <tbody>
+      <tr><td><code>x := 5</code></td><td>Go</td><td>Create a new variable. (<code>=</code> alone changes an existing one.)</td></tr>
+      <tr><td><code>func (n *Node) call(...)</code></td><td>Go</td><td>A method on Node. <code>n</code> is what Python calls <code>self</code>.</td></tr>
+      <tr><td><code>if err != nil { return err }</code></td><td>Go</td><td>"If that failed, pass the failure up." You will type this a thousand times.</td></tr>
+      <tr><td><code>defer f()</code></td><td>Go</td><td>Run <code>f</code> when this function exits, however it exits.</td></tr>
+      <tr><td><code>go f()</code></td><td>Go</td><td>Start <code>f</code> running in the background.</td></tr>
+      <tr><td><code>Name</code> vs <code>name</code></td><td>Go</td><td>Capital first letter means public; lower case means private to the package.</td></tr>
+      <tr><td><code>let</code> / <code>let mut</code></td><td>Rust</td><td>A variable that cannot change / one that can. Unchangeable is the default.</td></tr>
+      <tr><td><code>&x</code> / <code>&mut x</code></td><td>Rust</td><td>Lend <code>x</code> to look at / lend it to modify. The owner gets it back.</td></tr>
+      <tr><td><code>Option&lt;T&gt;</code></td><td>Rust</td><td><code>Some(value)</code> or <code>None</code>. Replaces null.</td></tr>
+      <tr><td><code>Result&lt;T, E&gt;</code></td><td>Rust</td><td><code>Ok(value)</code> or <code>Err(error)</code>. Replaces exceptions.</td></tr>
+      <tr><td><code>something?</code></td><td>Rust</td><td>"If this is an error, return it from here."</td></tr>
+      <tr><td><code>.unwrap()</code></td><td>Rust</td><td>"I am sure this worked; crash if not." Fine in tests, a smell elsewhere.</td></tr>
+      <tr><td><code>Arc&lt;T&gt;</code></td><td>Rust</td><td>A value shared between threads, with a counter of who still uses it.</td></tr>
+      <tr><td><code>|x| x + 1</code></td><td>Rust</td><td>A small anonymous function. Python's <code>lambda x: x + 1</code>.</td></tr>
+      <tr><td><code>.await</code></td><td>Rust</td><td>Same as Python's <code>await</code>, written after the call.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>Check yourself</h2>
+  <details class="q"><summary>The Python version has no locks. Is that a bug?</summary><div><p>No. asyncio runs one piece of code at a time on one thread, and control only changes hands at an <code>await</code>. The handlers have no <code>await</code>, so each runs start to finish undisturbed. It is correct, but fragile to future edits.</p></div></details>
+  <details class="q"><summary>Go and Rust both use a mutex per node. What can go wrong in Go that cannot in Rust?</summary><div><p>In Go the lock and the data are separate fields, linked only by a comment. You can read <code>n.blocks</code> without calling <code>n.mu.Lock()</code> and the compiler says nothing. In Rust the data is inside the mutex, so there is no path to it that skips the lock.</p></div></details>
+  <details class="q"><summary>Your team needs a small tool that calls three internal APIs and prints a report. Which language?</summary><div><p>Probably Python, or whatever the team already reads. It is mostly waiting on the network, it is short, and it will be changed often. Speed and compile-time guarantees buy you little here. If it must run on machines where you cannot install Python, Go's single file becomes the deciding factor.</p></div></details>
+</main>
+<script src="site.js"></script>
+</body>
+</html>

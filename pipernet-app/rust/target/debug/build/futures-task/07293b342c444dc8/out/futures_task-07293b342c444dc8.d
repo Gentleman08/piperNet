@@ -1,0 +1,11 @@
+H:\Projects\pipernet\rust\target\debug\build\futures-task/07293b342c444dc8\out\futures_task-07293b342c444dc8.d: C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\lib.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\spawn.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\arc_wake.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\waker.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\waker_ref.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\future_obj.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\noop_waker.rs
+
+H:\Projects\pipernet\rust\target\debug\build\futures-task/07293b342c444dc8\out\libfutures_task-07293b342c444dc8.rmeta: C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\lib.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\spawn.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\arc_wake.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\waker.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\waker_ref.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\future_obj.rs C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\noop_waker.rs
+
+C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\lib.rs:
+C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\spawn.rs:
+C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\arc_wake.rs:
+C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\waker.rs:
+C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\waker_ref.rs:
+C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\future_obj.rs:
+C:\Users\CV\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\futures-task-0.3.34\src\noop_waker.rs:

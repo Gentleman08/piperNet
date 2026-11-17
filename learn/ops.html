@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run, test, ship · Study notes</title>
+<link rel="stylesheet" href="site.css">
+</head>
+<body data-page="ops">
+<main>
+  <p class="kicker">The DevOps view</p>
+  <h1>Run, test, ship</h1>
+  <p class="lede">The other pages were about how the code works. This one is about your side of the fence: building it, proving it works, and the exercises that turn these projects into practice for your actual job.</p>
+
+  <h2>What is installed, and where</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Tool</th><th>Version here</th><th>Used for</th><th>Check it</th></tr></thead>
+    <tbody>
+      <tr><td>Python</td><td>3.13</td><td>PiperNet (original)</td><td><code>python --version</code></td></tr>
+      <tr><td>Node.js</td><td>22</td><td>simple-blockchain (original)</td><td><code>node --version</code></td></tr>
+      <tr><td>Go</td><td>1.24</td><td>Both Go ports</td><td><code>go version</code></td></tr>
+      <tr><td>Rust</td><td>1.100, GNU toolchain</td><td>Both Rust ports</td><td><code>cargo --version</code></td></tr>
+    </tbody>
+  </table></div>
+  <div class="note warn">
+    <span class="tag">Open a new terminal first</span>
+    <p>I installed Rust during this session. The installer added <code>C:\Users\CV\.cargo\bin</code> to your PATH, but terminals that were already open do not see the change. If <code>cargo</code> is "not recognized", close the terminal and open a fresh one.</p>
+  </div>
+
+  <h2>Every command, in one place</h2>
+  <h3>PiperNet</h3>
+  <div class="langs">
+    <script type="text/plain" data-lang="Python" data-file="in H:\Projects\pipernet">
+      python -m unittest discover -s tests      # 25 tests
+      python -m pipernet up --open              # dashboard on :8787, sites on :8788
+      python -m pipernet status                 # talk to the running simulation
+      python -m pipernet kill phone-05
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="in H:\Projects\pipernet">
+      go test ./go                              # all tests
+      go vet ./...                              # static checks
+      go run ./go up                            # dashboard on :8787, sites on :8788
+      go build -o bin/pipernet-go.exe ./go      # one file you can copy anywhere
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="in H:\Projects\pipernet\rust">
+      cargo test                                # 15 tests
+      cargo run --release -- up                 # dashboard on :8787, sites on :8788
+      cargo build --release                     # target\release\pipernet.exe
+    </script>
+  </div>
+  <p>The CLI of any version can talk to the server of any other, because they share the HTTP API. Start the Rust server, then run <code>python -m pipernet nodes</code>: it works.</p>
+  <h3>simple-blockchain</h3>
+  <div class="langs">
+    <script type="text/plain" data-lang="JavaScript" data-file="in H:\Projects\simple-blockchain">
+      npm test
+      npm start
+    </script>
+    <script type="text/plain" data-lang="Go" data-file="in H:\Projects\simple-blockchain\go">
+      go test
+      go run .
+    </script>
+    <script type="text/plain" data-lang="Rust" data-file="in H:\Projects\simple-blockchain\rust">
+      cargo test
+      cargo run --release
+    </script>
+  </div>
+
+  <h2>The test that matters most</h2>
+  <p>Each version has its own tests, but the one I trust most is the script that makes them check each other.</p>
+  <script type="text/plain" class="code" data-file="in H:\Projects\pipernet">
+    go build -o bin/pipernet-go.exe ./go
+    cargo build --release --manifest-path rust/Cargo.toml
+    python tools/crosscheck.py
+  </script>
+  <p>It does three things:</p>
+  <ol>
+    <li>Compresses three samples with each implementation and decompresses each result with all three. Nine combinations per sample.</li>
+    <li>Starts each server with seed 7 and compares the networks. All twelve nodes must have the same names and the same 160-bit ids.</li>
+    <li>Stores a file and fetches it back over HTTP from each, and loads the demo site from each gateway port.</li>
+  </ol>
+  <p>When I ran it, all 36 checks passed, and the compressed files were not merely compatible but <b>byte-for-byte the same size</b> across languages.</p>
+  <div class="note ops">
+    <span class="tag">What this is called at work</span>
+    <p>A <b>contract test</b>. When two services must agree on a format, each team's unit tests prove nothing about the other. You need a test that runs both and compares. If you ever own a pipeline for services that talk to each other, a stage like this is worth more than another hundred unit tests.</p>
+  </div>
+
+  <h2>Two toolchain problems, and the general lesson</h2>
+  <h3>Go downloaded a compiler I did not ask for</h3>
+  <p>I ran <code>go get golang.org/x/crypto@latest</code>. The newest version of that library declares it needs Go 1.26. Go's toolchain reacted by quietly downloading Go 1.26 and rewriting <code>go.mod</code> to require it. Your installed Go is 1.24.</p>
+  <script type="text/plain" class="code" data-file="what I did instead">
+    set GOTOOLCHAIN=local                        # never auto-download a compiler
+    go get golang.org/x/crypto@v0.36.0           # a version that works with Go 1.24
+  </script>
+
+  <h3>Rust compiled but would not link</h3>
+  <p>The first <code>cargo test</code> died with <code>dlltool … Invalid bfd target</code>. Reading the error instead of searching for it: the newest Windows bindings generate small import libraries at build time, which needs an assembler. This machine has an old 32-bit MinGW on the PATH, which is the wrong architecture, and Rust's bundled tools do not include an assembler at all.</p>
+  <p>There were three ways out: install Visual Studio Build Tools (several GB), install a full 64-bit MinGW (another download), or use slightly older library versions that ship those import libraries ready-made. I chose the third because it changed nothing on your machine.</p>
+  <script type="text/plain" class="code" data-file="rust/Cargo.toml">
+    # Pinned: newer tokio pulls in Windows bindings that need an assembler the
+    # self-contained GNU toolchain does not ship.  With MSVC or a full mingw-w64
+    # installed, plain "1" works.
+    tokio = { version = "=1.43.0", features = ["full"] }
+  </script>
+  <div class="note me">
+    <span class="tag">The lesson, since you will meet this weekly</span>
+    <p><code>@latest</code> means "whatever exists on the day the build runs". A build that worked on Monday can fail on Tuesday with no change on your side. Both problems above came from asking for "latest" and getting something newer than the machine could handle.</p>
+    <p>That is what lock files are for: <code>go.sum</code>, <code>Cargo.lock</code>, <code>package-lock.json</code>. They record the exact versions that worked. Commit them. And when you pin something on purpose, leave a comment saying why and when it can be lifted, as in the snippet above. The next person to read it may be you.</p>
+  </div>
+
+  <h2>Break it on purpose</h2>
+  <p>Start any version and try these in the dashboard. Predict the result before each one.</p>
+  <ul class="todo" data-key="chaos">
+    <li>Store a file, press <i>Show on ring</i>, then take one holder offline. How long until the log says a block was re-replicated?</li>
+    <li>Take <b>all three</b> holders of one chunk offline at once. What does the file's status say? Bring one back: does it recover?</li>
+    <li>Set packet loss to 20%. Do uploads still succeed? Watch the red crosses on the ring and the RPC rate.</li>
+    <li>Set latency to 400 ms and open the demo site. Count the seconds. Why is a page load so many round trips?</li>
+    <li>Take a node offline, send it a message, find which nodes hold the mailbox item (the Network tab shows a count), then bring it back.</li>
+    <li>From a terminal: <code>curl -X POST -H "Origin: http://evil.example" http://127.0.0.1:8787/api/nodes</code>. What status comes back, and why?</li>
+  </ul>
+
+  <h2>Exercises for the job you have</h2>
+  <p>These are ordered by difficulty. Each has a hint, and each is something I would expect a DevOps engineer to be asked for on a real project. Tick them off as you go; the page remembers.</p>
+  <ul class="todo" data-key="exercises">
+    <li><b>Put both projects under Git.</b> Neither folder is a repository yet. Write a <code>.gitignore</code> that keeps out <code>bin/</code>, <code>rust/target/</code> and <code>__pycache__/</code>, but keeps the lock files in.</li>
+    <li><b>Write a Makefile</b> (or a PowerShell script) with <code>test</code>, <code>build</code> and <code>crosscheck</code> targets that run all three languages.</li>
+    <li><b>Containerise the Go version.</b> Aim for an image under 20 MB.</li>
+    <li><b>Containerise the Python version</b> and compare the image size with the Go one.</li>
+    <li><b>Write a CI pipeline</b> that tests all three and then runs the cross-check.</li>
+    <li><b>Add a <code>/healthz</code> endpoint</b> to one version: 200 when no block is lost, 503 otherwise.</li>
+    <li><b>Add a <code>/metrics</code> endpoint</b> in Prometheus text format: nodes online, blocks healthy, degraded and lost, RPCs so far.</li>
+    <li><b>Run Go's race detector.</b> I could not, on this machine. Find out what it needs and run <code>go test -race ./go</code>.</li>
+  </ul>
+
+  <details class="q"><summary>Hint: the Go container</summary><div>
+    <p>Use two stages: build in the full Go image, copy the single binary into an almost empty one. One catch, and it is a real one: the server binds to <code>127.0.0.1</code> and rejects requests whose <code>Host</code> header is not localhost. Inside a container, 127.0.0.1 is the container itself, so a published port will not reach it. You will need to decide how to handle that: a flag for the bind address is the usual answer, and it means reading <code>go/server.go</code> and thinking about why that restriction is there before you loosen it.</p>
+    <script type="text/plain" class="code" data-file="Dockerfile (starting point, untested)">
+      FROM golang:1.24 AS build
+      WORKDIR /src
+      COPY . .
+      RUN CGO_ENABLED=0 go build -o /pipernet ./go
+
+      FROM gcr.io/distroless/static
+      COPY --from=build /pipernet /pipernet
+      EXPOSE 8787 8788
+      ENTRYPOINT ["/pipernet", "up"]
+    </script>
+    <p>I have not built this image: Docker was not part of what I set up here. Treat it as a first draft to debug, which is good practice in itself.</p>
+  </div></details>
+  <details class="q"><summary>Hint: the CI pipeline</summary><div>
+    <p>Three independent jobs, then one that depends on all of them. This sketch is for GitHub Actions and is also untested.</p>
+    <script type="text/plain" class="code" data-file=".github/workflows/ci.yml (starting point, untested)">
+      jobs:
+        python:
+          runs-on: ubuntu-latest
+          steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-python@v5
+              with: { python-version: "3.13" }
+            - run: pip install -e . && python -m unittest discover -s tests
+        go:
+          runs-on: ubuntu-latest
+          steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-go@v5
+              with: { go-version: "1.24" }
+            - run: go vet ./... && go test -race ./go
+        rust:
+          runs-on: ubuntu-latest
+          steps:
+            - uses: actions/checkout@v4
+            - run: cargo test --manifest-path rust/Cargo.toml
+        crosscheck:
+          needs: [python, go, rust]
+          runs-on: ubuntu-latest
+          steps:
+            - uses: actions/checkout@v4
+            # build the Go and Rust binaries, install Python deps, then:
+            - run: python tools/crosscheck.py
+    </script>
+    <p>Notice the race detector works on a Linux runner for free. Things that are awkward on your laptop are often easy in CI, and that is a good reason to have CI.</p>
+  </div></details>
+  <details class="q"><summary>Hint: health and metrics</summary><div>
+    <p>Everything you need is already computed by <code>snapshot()</code> in <code>sim.py</code> (or <code>sim.go</code>, <code>sim.rs</code>): look at its <code>health</code> section. A health endpoint is a few lines that read it and pick a status code. Prometheus format is plain text, one <code>name value</code> pair per line. Add a route next to the existing ones in the server file and copy the pattern of a simple handler such as the one for <code>/api/state</code>.</p>
+  </div></details>
+
+  <h2>What I would do next, if this were going to production</h2>
+  <p>It is not, and should not: it is a simulation. But the gap between "works on my machine" and "runs in production" is your profession, so here is the list.</p>
+  <ol>
+    <li><b>Real sockets.</b> Replace <code>network.py</code> with actual connections. The layers above were written not to care.</li>
+    <li><b>Authenticated connections.</b> The simulation trusts that a request comes from who it says. A real network must prove it on every connection.</li>
+    <li><b>Persistence.</b> Blocks on disk, so a restart does not lose them.</li>
+    <li><b>Structured logs and metrics.</b> Right now the only observability is the dashboard.</li>
+    <li><b>Limits everywhere.</b> How many blocks may one node store? How fast may one peer send requests? Unlimited means "until it falls over".</li>
+    <li><b>Defences against a hostile majority.</b> One attacker running a thousand fake nodes can surround a key. This is the hard research problem of the whole field.</li>
+  </ol>
+
+  <div class="note me">
+    <span class="tag">Where to go from here</span>
+    <p>You now have two projects in four languages, a dashboard, a test suite per language and a contract test across them. More usefully, you have a codebase small enough to understand completely and real enough to practise on. Pick one exercise above and do it badly. Then do it again better. That loop is how everyone gets good at this, me included.</p>
+    <p>When you get stuck, bring me the exact error and what you expected to happen. Those two things are most of a good bug report, and writing them down solves the problem about a third of the time before anyone else reads it.</p>
+  </div>
+</main>
+<script src="site.js"></script>
+</body>
+</html>

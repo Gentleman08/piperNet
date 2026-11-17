@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow Explorer · simple-blockchain and PiperNet</title>
+<link rel="stylesheet" href="explorer.css">
+</head>
+<body>
+<header>
+  <button class="tool up" id="menu" aria-controls="drawer" aria-expanded="false">☰ Flows</button>
+  <div class="brand">
+    <svg width="34" height="34" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="24" r="5"/><circle cx="38" cy="10" r="5"/><circle cx="38" cy="38" r="5"/><path d="M15 22 33 12M15 26l18 10"/></svg>
+    <div><h1 class="up">Flow <i>Explorer</i></h1><p class="up">Step through how your two projects work</p></div>
+  </div>
+  <div class="search">
+    <input id="q" type="search" placeholder="Search flows and steps" aria-label="Search flows and steps" autocomplete="off">
+    <kbd>Ctrl K</kbd>
+    <div class="results" id="results"></div>
+  </div>
+  <div class="layers" id="layers" aria-label="Layer of the current step"></div>
+  <a class="tool up" href="index.html" title="Back to the written study notes">Notes</a>
+  <button class="tool" id="keys" aria-label="Keyboard shortcuts">⌨</button>
+  <button class="tool" id="theme" aria-label="Switch between light and dark">◐</button>
+</header>
+
+<main>
+  <div id="strip" aria-label="Steps in this flow"></div>
+
+  <section class="panel" id="stage" aria-label="Diagram">
+    <div class="views" role="tablist">
+      <button id="v-map" class="on up" role="tab">Map</button>
+      <button id="v-seq" class="up" role="tab">Sequence</button>
+    </div>
+    <div id="map"></div>
+    <div id="seqwrap"></div>
+    <div id="caption" aria-live="polite"></div>
+  </section>
+
+  <section class="panel" id="detail" aria-label="Details">
+    <div class="head"><h2 class="up" id="d-title">Overview</h2><button class="tool up" id="d-back" style="margin-left:auto;padding:3px 9px;font-size:11px">‹ Overview</button></div>
+    <div class="body" id="d-body"></div>
+  </section>
+
+  <section class="panel" id="flow" style="grid-column:1 / -1" aria-label="Message flow">
+    <div class="head">
+      <h2 class="up">Message flow</h2>
+      <div class="legend" id="legend"></div>
+      <div class="ctl">
+        <select class="tool" id="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        <button class="tool" id="prev" aria-label="Previous">‹</button>
+        <button class="tool on up" id="play">▶ Play</button>
+        <button class="tool up" id="step">Step</button>
+        <button class="tool" id="reset" aria-label="Start over">↺</button>
+      </div>
+    </div>
+    <div class="body" id="t-body"></div>
+  </section>
+</main>
+
+<div id="scrim"></div>
+<aside id="drawer" aria-label="All flows">
+  <div class="head">
+    <button class="tool up on" data-filter="all">All</button>
+    <button class="tool up" data-filter="blockchain">Blockchain</button>
+    <button class="tool up" data-filter="pipernet">PiperNet</button>
+    <button class="tool" id="close" style="margin-left:auto" aria-label="Close">✕</button>
+  </div>
+  <div class="list" id="list"></div>
+</aside>
+<div id="help">
+  <div><kbd>Space</kbd> play / pause</div>
+  <div><kbd>→</kbd> <kbd>←</kbd> next / previous</div>
+  <div><kbd>R</kbd> start over</div>
+  <div><kbd>M</kbd> map / sequence</div>
+  <div><kbd>Ctrl K</kbd> search</div>
+  <div><kbd>Esc</kbd> close</div>
+</div>
+
+<script src="explorer-data.js"></script>
+<script src="explorer-data-pipernet.js"></script>
+<script src="explorer.js"></script>
+</body>
+</html>

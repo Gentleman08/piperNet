@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How PiperNet works</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <p class="tag">how it works</p>
+  <h1>Name &rarr; index &rarr; files &rarr; blocks</h1>
+  <ol>
+    <li><b>Name.</b> A signed record in the distributed hash table points the
+    name <code>welcome</code> at this site's index. Only the key that
+    registered the name can repoint it.</li>
+    <li><b>Index.</b> A small file listing every path on the site and the link
+    to its content.</li>
+    <li><b>Files.</b> Each file is cut into 16&nbsp;KB chunks, compressed and
+    encrypted with a key that travels in the link, never to the storage
+    nodes.</li>
+    <li><b>Blocks.</b> Each block lives on the three nodes whose ids are
+    closest to the block's hash. Anyone can verify a block by hashing it.</li>
+  </ol>
+  <p><a href="index.html">&larr; Back</a></p>
+</main>
+</body>
+</html>
