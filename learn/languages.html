@@ -155,7 +155,7 @@
   <div class="note warn">
     <span class="tag">The rule all three versions follow</span>
     <p><b>Never hold a node's lock while waiting on the network.</b> If node A locks itself and calls B, while B has locked itself and is calling A, both wait for ever. That is a deadlock. So every function copies what it needs under the lock, releases it, and only then makes a network call. You will find this comment at the top of <code>node.go</code> and <code>node.rs</code>.</p>
-    <p>A caveat about my own work: I could not run Go's race detector on this machine, because it needs a 64-bit C compiler that is not installed. The Go tests pass, but that particular check has not been done. It is listed on the last page as something for you to try.</p>
+    <p>Go's race detector (<code>go test -race</code>) watches memory at run time and reports any data touched from two goroutines without a lock. It needs a 64-bit C compiler, which this machine did not have at first. With one installed, it now runs against the Go tests and reports no races. The last page shows how to run it yourself.</p>
   </div>
 
   <h2>4. When something goes wrong</h2>

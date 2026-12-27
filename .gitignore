@@ -1,0 +1,24 @@
+# Build output: made by `cargo build`, `go build` and Python itself.
+# Anyone can recreate these from the source, so they don't belong in Git.
+
+# Rust (keep Cargo.lock: it records the exact versions that work)
+pipernet-app/rust/target/
+
+# Go binaries built with `go build -o bin/...`
+pipernet-app/bin/
+
+# Python bytecode and packaging leftovers
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+
+# Files made by `pipernet compress` / `get` while trying things out
+*.mo
+*.out
+
+# Editor and OS clutter
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

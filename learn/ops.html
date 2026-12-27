@@ -94,17 +94,21 @@
 
   <h3>Rust compiled but would not link</h3>
   <p>The first <code>cargo test</code> died with <code>dlltool … Invalid bfd target</code>. Reading the error instead of searching for it: the newest Windows bindings generate small import libraries at build time, which needs an assembler. This machine has an old 32-bit MinGW on the PATH, which is the wrong architecture, and Rust's bundled tools do not include an assembler at all.</p>
-  <p>There were three ways out: install Visual Studio Build Tools (several GB), install a full 64-bit MinGW (another download), or use slightly older library versions that ship those import libraries ready-made. I chose the third because it changed nothing on your machine.</p>
-  <script type="text/plain" class="code" data-file="rust/Cargo.toml">
-    # Pinned: newer tokio pulls in Windows bindings that need an assembler the
-    # self-contained GNU toolchain does not ship.  With MSVC or a full mingw-w64
-    # installed, plain "1" works.
-    tokio = { version = "=1.43.0", features = ["full"] }
+  <p>There were three ways out: install Visual Studio Build Tools (several GB), install a full 64-bit MinGW (another download), or use slightly older library versions that ship those import libraries ready-made. At first I chose the third because it changed nothing on your machine, and pinned <code>tokio = "=1.43.0"</code>.</p>
+  <p>A pin is a workaround, not a fix: the next <code>cargo update</code> brings the error straight back. So later, with your go-ahead, I did the second. Two details made it work:</p>
+  <ul>
+    <li><b>PATH order.</b> The old 32-bit <code>C:\MinGW\bin</code> is on the <i>system</i> PATH, which Windows searches before your <i>user</i> PATH. Adding the new MinGW to your user PATH would have changed nothing.</li>
+    <li><b>Tell the tool directly.</b> Instead of fighting PATH, rustc has a stable <code>-C dlltool=</code> option. One line in your user-level Cargo config points every Rust project at the right tool, and nothing else on the machine changes.</li>
+  </ul>
+  <script type="text/plain" class="code" data-file="C:\Users\CV\.cargo\config.toml">
+    [target.x86_64-pc-windows-gnu]
+    rustflags = ["-C", "dlltool=C:/Users/CV/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin/dlltool.exe"]
   </script>
+  <p>With that in place the pin came out, tokio went from 1.43 to 1.54, and all 15 tests and the cross-check still pass. As a bonus, the same 64-bit <code>gcc</code> lets Go's race detector run.</p>
   <div class="note me">
     <span class="tag">The lesson, since you will meet this weekly</span>
     <p><code>@latest</code> means "whatever exists on the day the build runs". A build that worked on Monday can fail on Tuesday with no change on your side. Both problems above came from asking for "latest" and getting something newer than the machine could handle.</p>
-    <p>That is what lock files are for: <code>go.sum</code>, <code>Cargo.lock</code>, <code>package-lock.json</code>. They record the exact versions that worked. Commit them. And when you pin something on purpose, leave a comment saying why and when it can be lifted, as in the snippet above. The next person to read it may be you.</p>
+    <p>That is what lock files are for: <code>go.sum</code>, <code>Cargo.lock</code>, <code>package-lock.json</code>. They record the exact versions that worked. Commit them. And when you pin something on purpose, leave a comment saying why and when it can be lifted. Then go back and lift it: the Rust pin above lasted a month before the real fix replaced it.</p>
   </div>
 
   <h2>Break it on purpose</h2>
@@ -128,7 +132,7 @@
     <li><b>Write a CI pipeline</b> that tests all three and then runs the cross-check.</li>
     <li><b>Add a <code>/healthz</code> endpoint</b> to one version: 200 when no block is lost, 503 otherwise.</li>
     <li><b>Add a <code>/metrics</code> endpoint</b> in Prometheus text format: nodes online, blocks healthy, degraded and lost, RPCs so far.</li>
-    <li><b>Run Go's race detector.</b> I could not, on this machine. Find out what it needs and run <code>go test -race ./go</code>.</li>
+    <li><b>Run Go's race detector.</b> It needs cgo and a 64-bit C compiler. In PowerShell: <code>$env:CGO_ENABLED='1'; $env:CC='…\mingw64\bin\gcc.exe'; go test -race ./go</code>. It passes today; try deleting a <code>n.mu.Lock()</code> in <code>go/node.go</code> and watch it complain.</li>
   </ul>
 
   <details class="q"><summary>Hint: the Go container</summary><div>

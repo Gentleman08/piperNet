@@ -6,10 +6,10 @@ description = "A simulated decentralised internet: the Rust twin of the Python a
 
 [dependencies]
 # async runtime and web framework
-# Pinned: newer tokio pulls in Windows bindings that need an assembler the
-# self-contained GNU toolchain does not ship.  With MSVC or a full mingw-w64
-# installed, plain "1" works.
-tokio = { version = "=1.43.0", features = ["full"] }
+# On Windows with the GNU toolchain, current tokio needs a 64-bit dlltool.
+# If you see "dlltool could not create import library ... Invalid bfd target",
+# see "Building the Rust version on Windows" in ../README.md.
+tokio = { version = "1", features = ["full"] }
 axum = "0.7"
 futures = "0.3"
 # data formats
@@ -27,7 +27,7 @@ rand = "0.8"
 # zlib, for the benchmark only
 flate2 = "1"
 # command line and the HTTP client used by the CLI (plain http, no TLS needed for localhost)
-clap = { version = "4", default-features = false, features = ["std", "derive", "env", "help", "usage", "error-context"] }
+clap = { version = "4", features = ["derive", "env"] }
 ureq = { version = "2", default-features = false }
 
 [profile.dev]

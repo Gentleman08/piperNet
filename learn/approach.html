@@ -68,7 +68,7 @@
   <p>Python would have quietly read the <i>last</i> element (<code>list[-1]</code> is legal there) and produced subtly worse compression with no error. Rust stopped the program at the exact line. Same mistake, very different afternoon.</p>
 
   <h3>4. Two toolchain surprises</h3>
-  <p>Fetching the newest Go crypto library silently downloaded a whole newer Go compiler, because that library version demanded it. And Rust would not link at first, because the newest Windows bindings need a tool this machine does not have. In both cases the fix was the same: <b>pin an older version that fits the machine you have.</b> You will do this for the rest of your career. The <a href="ops.html">last page</a> has the details.</p>
+  <p>Fetching the newest Go crypto library silently downloaded a whole newer Go compiler, because that library version demanded it. And Rust would not link at first, because the newest Windows bindings need a tool this machine does not have. In both cases the quick fix was the same: <b>pin an older version that fits the machine you have.</b> For Rust that turned out to be a stopgap, and the real fix (installing the right 64-bit tool and pointing Rust at it) came later. The <a href="ops.html">last page</a> has both versions of the story.</p>
 
   <h2>How I ported it to Go and Rust</h2>
   <p>Porting is a different job from designing. The design was already proven, so the goal was to change the language and nothing else.</p>

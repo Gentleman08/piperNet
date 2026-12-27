@@ -129,9 +129,27 @@ cargo build --release --manifest-path rust/Cargo.toml
 python tools/crosscheck.py
 ```
 
-`rust/Cargo.toml` pins tokio to an older release so it links with Rust's
-self-contained GNU toolchain on Windows; the comment there explains when the
-pin can go.
+### Building the Rust version on Windows
+
+With Rust's GNU toolchain (`x86_64-pc-windows-gnu`), current tokio needs a
+64-bit `dlltool`. If the build fails with
+`dlltool could not create import library ... Invalid bfd target`, an older
+32-bit MinGW is earlier on your PATH. Install a 64-bit MinGW:
+
+```bash
+winget install --id BrechtSanders.WinLibs.POSIX.UCRT
+```
+
+Then tell Rust to use its `dlltool`, in `%USERPROFILE%\.cargo\config.toml`
+(adjust the path to where WinLibs was installed):
+
+```toml
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "dlltool=C:/Users/<you>/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin/dlltool.exe"]
+```
+
+This setting is used instead of PATH, so it works even when the old MinGW is
+on the system PATH. With the MSVC toolchain none of this is needed.
 
 ## Tests
 
